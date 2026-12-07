@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - master
+      - 3d
 
 permissions:
   contents: write

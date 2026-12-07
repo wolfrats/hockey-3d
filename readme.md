@@ -16,8 +16,9 @@ The game runs in 3D third-person with full 3D Jolt physics. There is no magnetic
 |--------|------------------|---------|
 | Skate | WASD | Left Stick |
 | Stick Angle & Reach (Handle / Pass / Shoot) | Mouse Position & Motion | Right Stick |
-| Open Blade Face (Loft / High Shots & Saucer Passes) | Hold Left Mouse Button or Spacebar | Hold Right Trigger (RT) or X |
-| Orbit Camera | Hold Right Mouse Button + Drag (Scroll to Zoom) | — |
+| Lift Stick Above Puck | Hold Left Mouse Button | Hold Left Trigger (LT) |
+| Open Blade Face (Loft / High Shots & Saucer Passes) | Hold Right Mouse Button or Spacebar | Hold Right Trigger (RT) or X |
+| Orbit Camera | Hold Middle Mouse Button + Drag (Scroll to Zoom) | — |
 | Cycle Camera Mode (3rd-Person Follow / Puck Lock / Broadcast 3D) | C | Right Stick Click (R3) |
 | Sprint | Hold Shift | Hold Left Shoulder (LB) |
 | Body Check | E | B |
@@ -25,7 +26,7 @@ The game runs in 3D third-person with full 3D Jolt physics. There is no magnetic
 | Swap Skater | Q | Y |
 | Call for Pass from AI Teammate | F | A |
 
-Move the mouse (or Right Stick) smoothly around your skater to cradle, dribble, and toe-drag the puck on your taped blade. Whip the mouse or Right Stick quickly through the puck to fire manual passes, wrist shots, slapshots, and one-timers. Hold Left Mouse Button (or Space / RT) to open your blade's loft angle and lift the puck off the ice for saucer passes and top-shelf snipes.
+Move the mouse (or Right Stick) smoothly around your skater to cradle, dribble, and toe-drag the puck on your taped blade. Hold Left Mouse Button (or LT) to lift your stick higher than the puck to clear or hop over it while repositioning. Whip the mouse or Right Stick quickly through the puck to fire manual passes, wrist shots, slapshots, and one-timers. Hold Right Mouse Button (or Space / RT) to open your blade's loft angle and lift the puck off the ice for saucer passes and top-shelf snipes.
 
 You may slam into another skater to attempt to knock the puck free. You may also cross-check them. Both actions
 deal some damage to the other player's stamina. A player will collapse on the ice if their stamina is depleted.

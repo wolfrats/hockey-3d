@@ -42,7 +42,7 @@ var cam_current_pos: Vector3 = Vector3(-12.0, 6.0, 0.0)
 var cam_current_look: Vector3 = Vector3(0.0, 0.9, 0.0)
 var cam_shake: float = 0.0
 var _cam_initialized: bool = false
-var _rmb_orbiting: bool = false
+var _cam_orbiting: bool = false
 
 # Power play / status / broadcast banner UI
 var pp_panel: PanelContainer = null
@@ -172,13 +172,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			cycle_camera_mode()
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_RIGHT:
-			_rmb_orbiting = event.pressed
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			_cam_orbiting = event.pressed
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_distance = clampf(cam_distance - 0.65, 5.8, 13.5)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_distance = clampf(cam_distance + 0.65, 5.8, 13.5)
-	elif event is InputEventMouseMotion and _rmb_orbiting:
+	elif event is InputEventMouseMotion and _cam_orbiting:
 		cam_yaw = wrapf(cam_yaw + event.relative.x * 0.0055, -PI, PI)
 		cam_pitch = clampf(cam_pitch + event.relative.y * 0.004, 0.24, 0.92)
 
@@ -930,8 +930,8 @@ func _update_third_person_camera(delta: float) -> void:
 			cam_yaw = attack_yaw
 			_cam_initialized = true
 
-		# Automatic gentle yaw guidance when NOT manually RMB-orbiting
-		if not _rmb_orbiting:
+		# Automatic gentle yaw guidance when NOT manually MMB-orbiting
+		if not _cam_orbiting:
 			if camera_mode == CameraMode.THIRD_PERSON_PUCK_LOCK and primary_puck != null:
 				var to_p := Vector3(primary_puck.global_position.x - sk_pos.x, 0.0, primary_puck.global_position.z - sk_pos.z)
 				if to_p.length() > 3.8:
@@ -1144,6 +1144,7 @@ func _physics_process(_delta: float) -> void:
 					entry["stick_angle"] = s.stick.current_angle
 					entry["stick_reach"] = s.stick.current_reach
 					entry["stick_loft"] = s.stick.current_loft
+					entry["stick_lift"] = s.stick.current_lift
 				frame_data[s.get_instance_id()] = entry
 
 		for child in get_children():
@@ -1183,6 +1184,7 @@ func _physics_process(_delta: float) -> void:
 						node.stick.current_angle = data["stick_angle"]
 						node.stick.current_reach = data["stick_reach"]
 						node.stick.current_loft = data["stick_loft"]
+						node.stick.current_lift = float(data.get("stick_lift", 0.0))
 						node.stick._update_visual_and_body(true)
 						if node.visual:
 							node.visual.set_stick_hand_targets(node.stick.stick_visible, node.stick.top_hand_world, node.stick.bottom_hand_world)
@@ -1375,7 +1377,7 @@ func _update_hud_hint() -> void:
 	if hud_hint_label == null:
 		return
 	var cam_names := ["3rd-Person Follow", "Puck Lock", "Broadcast 3D"]
-	hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick Angle & Shoot/Pass  |  LMB/Space/RT: Loft Blade  |  RMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
+	hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick  |  LMB/LT: Lift Stick  |  RMB/Space/RT: Loft Blade  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
 
 
 func show_banner(text: String, accent_color: Color = Color.GOLD, duration: float = 2.5) -> void:

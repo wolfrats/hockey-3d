@@ -181,12 +181,13 @@ func is_out_of_play() -> bool:
 	return is_in_penalty() or ot_benched
 
 
-func set_stick_control(world_angle: float, reach: float, loft: float) -> void:
+func set_stick_control(world_angle: float, reach: float, loft: float, lift: float = 0.0) -> void:
 	if stick == null:
 		return
 	stick.target_angle = world_angle
 	stick.target_reach = clampf(reach, Stick3D.MIN_REACH, Stick3D.MAX_REACH)
 	stick.target_loft = clampf(loft, 0.0, 1.0)
+	stick.target_lift = clampf(lift, 0.0, 1.0)
 
 
 func request_pass_to(teammate: Skater) -> void:

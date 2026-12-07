@@ -13,6 +13,7 @@ var cur_button_state: Dictionary = {}
 var stick_world_angle: float = 0.0
 var stick_reach: float = Stick3D.DEFAULT_REACH
 var stick_loft: float = 0.0
+var stick_lift: float = 0.0
 var _stick_initialized: bool = false
 
 # 3D on-ice player ring & stamina bar
@@ -192,8 +193,8 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 
 	if device_id == Globals.DEVICE_KEYBOARD_1:
 		# Mouse raycast onto the 3D ice plane (y = 0.08) directly sets stick angle & reach!
-		# Freeze stick angle update while RMB-orbiting the camera so looking around doesn't flail the stick.
-		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		# Freeze stick angle update while MMB-orbiting the camera so looking around doesn't flail the stick.
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
 			var cam: Camera3D = get_viewport().get_camera_3d()
 			if cam != null:
 				var mouse_pos: Vector2 = get_viewport().get_mouse_position()
@@ -210,8 +211,11 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 							# Map mouse distance from skater smoothly into stick reach
 							stick_reach = clampf(dist * 0.42 + 0.55, Stick3D.MIN_REACH, Stick3D.MAX_REACH)
 
-		# Left Mouse Button or Space/shoot key opens the blade face for lofted shots & saucer passes
-		var want_loft: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or is_action_pressed_custom("shoot")
+		# Left Mouse Button lifts the stick blade higher than the puck
+		stick_lift = 1.0 if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) else 0.0
+
+		# Right Mouse Button or Space/shoot key opens the blade face for lofted shots & saucer passes
+		var want_loft: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or is_action_pressed_custom("shoot")
 		stick_loft = 1.0 if want_loft else 0.0
 
 	elif device_id >= 0:
@@ -228,6 +232,9 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 		else:
 			stick_reach = lerpf(stick_reach, Stick3D.DEFAULT_REACH, 0.15)
 
+		# Analog Left Trigger lifts the stick blade higher than the puck
+		stick_lift = clampf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT), 0.0, 1.0)
+
 		# Analog Right Trigger or shoot button opens the blade face for lifted shots / saucer passes
 		var rt: float = clampf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_RIGHT), 0.0, 1.0)
 		var loft_btn: float = 1.0 if is_action_pressed_custom("shoot") else 0.0
@@ -235,6 +242,7 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 
 	elif device_id == Globals.DEVICE_KEYBOARD_2:
 		# Keyboard 2 fallback: stick aims in skating direction, shoot/pass keys sweep stick!
+		stick_lift = 0.0
 		var f: Vector3 = cur_skater.facing_dir
 		if f.length_squared() > 0.01:
 			var base_ang: float = atan2(f.z, f.x)
@@ -247,7 +255,7 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 				stick_reach = Stick3D.DEFAULT_REACH
 				stick_loft = 0.0
 
-	cur_skater.set_stick_control(stick_world_angle, stick_reach, stick_loft)
+	cur_skater.set_stick_control(stick_world_angle, stick_reach, stick_loft, stick_lift)
 
 
 func handle_faceoff_stick(_delta: float, cur_skater: Skater, _puck_node: Puck) -> void:

@@ -9,6 +9,7 @@ const BLADE_LENGTH: float = 0.60
 const BLADE_HEIGHT: float = 0.22
 const BLADE_THICKNESS: float = 0.09
 const BLADE_CENTER_Y: float = 0.11
+const BLADE_LIFT_HEIGHT: float = 0.30
 const SHAFT_LENGTH: float = 1.48
 
 const MAX_ANG_SPEED: float = 17.5
@@ -19,15 +20,17 @@ const SUBSTEPS: int = 5
 var owner_skater = null # Skater
 var team_accent_color: Color = Color(0.20, 0.65, 1.0)
 
-# Control targets (world-space XZ angle = atan2(z, x), reach in meters, loft 0..1)
+# Control targets (world-space XZ angle = atan2(z, x), reach in meters, loft 0..1, lift 0..1)
 var target_angle: float = 0.0
 var target_reach: float = DEFAULT_REACH
 var target_loft: float = 0.0
+var target_lift: float = 0.0
 
 # Current simulated stick state
 var current_angle: float = 0.0
 var current_reach: float = DEFAULT_REACH
 var current_loft: float = 0.0
+var current_lift: float = 0.0
 var angular_velocity: float = 0.0
 var radial_velocity: float = 0.0
 
@@ -185,6 +188,8 @@ func snap_to_angle(world_angle: float, reach: float = DEFAULT_REACH) -> void:
 	current_angle = world_angle
 	target_reach = clampf(reach, MIN_REACH, MAX_REACH)
 	current_reach = target_reach
+	target_lift = 0.0
+	current_lift = 0.0
 	angular_velocity = 0.0
 	radial_velocity = 0.0
 	has_prev_pose = false
@@ -207,7 +212,8 @@ func get_blade_world_position() -> Vector3:
 		return global_position
 	var origin: Vector3 = owner_skater.global_position
 	var radial := Vector3(cos(current_angle), 0.0, sin(current_angle))
-	return Vector3(origin.x, 0.0, origin.z) + radial * current_reach + Vector3(0.0, BLADE_CENTER_Y, 0.0)
+	var blade_y: float = BLADE_CENTER_Y + current_lift * BLADE_LIFT_HEIGHT
+	return Vector3(origin.x, 0.0, origin.z) + radial * current_reach + Vector3(0.0, blade_y, 0.0)
 
 
 func step_physics(delta: float, is_human: bool, can_collide: bool) -> void:
@@ -240,6 +246,7 @@ func step_physics(delta: float, is_human: bool, can_collide: bool) -> void:
 	current_reach = clampf(current_reach + radial_velocity * delta, MIN_REACH, MAX_REACH)
 
 	current_loft = lerpf(current_loft, clampf(target_loft, 0.0, 1.0), clampf(delta * 16.0, 0.0, 1.0))
+	current_lift = lerpf(current_lift, clampf(target_lift, 0.0, 1.0), clampf(delta * 26.0, 0.0, 1.0))
 
 	_update_visual_and_body(false)
 
@@ -249,18 +256,21 @@ func step_physics(delta: float, is_human: bool, can_collide: bool) -> void:
 		if aim_reticle.visible:
 			var o: Vector3 = owner_skater.global_position
 			var tr := Vector3(cos(target_angle), 0.0, sin(target_angle)) * clamped_reach
-			aim_reticle.global_position = Vector3(o.x + tr.x, 0.02, o.z + tr.z)
+			aim_reticle.global_position = Vector3(o.x + tr.x, 0.02 + current_lift * BLADE_LIFT_HEIGHT, o.z + tr.z)
 			if aim_reticle_mat:
 				var base_c: Color = Color(0.25, 0.90, 1.0, 0.55)
 				var loft_c: Color = Color(1.0, 0.72, 0.15, 0.85)
-				aim_reticle_mat.albedo_color = base_c.lerp(loft_c, current_loft)
+				var lift_c: Color = Color(0.85, 0.96, 1.0, 0.45)
+				var col: Color = base_c.lerp(loft_c, current_loft)
+				aim_reticle_mat.albedo_color = col.lerp(lift_c, current_lift * 0.65)
 				var s: float = 1.0 + current_loft * 0.35
 				aim_reticle.scale = Vector3(s, 1.0, s)
 
 	# Swept 3D physics stick-blade <-> puck contact resolution!
 	var o_pos: Vector3 = owner_skater.global_position
 	var radial := Vector3(cos(current_angle), 0.0, sin(current_angle))
-	var curr_center := Vector3(o_pos.x, 0.0, o_pos.z) + radial * current_reach + Vector3(0.0, BLADE_CENTER_Y, 0.0)
+	var blade_y: float = BLADE_CENTER_Y + current_lift * BLADE_LIFT_HEIGHT
+	var curr_center := Vector3(o_pos.x, 0.0, o_pos.z) + radial * current_reach + Vector3(0.0, blade_y, 0.0)
 	var curr_heel: Vector3 = curr_center - radial * (BLADE_LENGTH * 0.45)
 	var curr_toe: Vector3 = curr_center + radial * (BLADE_LENGTH * 0.55)
 
@@ -279,7 +289,8 @@ func _update_visual_and_body(_teleport: bool) -> void:
 	var o_pos: Vector3 = owner_skater.global_position
 	var radial := Vector3(cos(current_angle), 0.0, sin(current_angle))
 	var tangent := Vector3(-sin(current_angle), 0.0, cos(current_angle))
-	var blade_pos := Vector3(o_pos.x, 0.0, o_pos.z) + radial * current_reach + Vector3(0.0, BLADE_CENTER_Y, 0.0)
+	var blade_y: float = BLADE_CENTER_Y + current_lift * BLADE_LIFT_HEIGHT
+	var blade_pos := Vector3(o_pos.x, 0.0, o_pos.z) + radial * current_reach + Vector3(0.0, blade_y, 0.0)
 
 	# Blade local X = radial (heel->toe), local Y = up (tilted by loft), local Z = tangent (blade face normal)
 	var blade_basis := Basis(radial, Vector3.UP, tangent).orthonormalized()
@@ -296,7 +307,7 @@ func _update_visual_and_body(_teleport: bool) -> void:
 		var heel_joint_world: Vector3 = blade_xform * Vector3(-0.24, 0.025, 0.0)
 		var reach_frac: float = clampf((current_reach - MIN_REACH) / maxf(MAX_REACH - MIN_REACH, 0.001), 0.0, 1.0)
 		var guide_radial: float = lerpf(0.24, 0.52, reach_frac)
-		var guide_y: float = lerpf(0.84, 0.72, reach_frac)
+		var guide_y: float = lerpf(0.84, 0.72, reach_frac) + current_lift * 0.24
 		var upper_guide: Vector3 = Vector3(o_pos.x, guide_y, o_pos.z) + radial * guide_radial - tangent * 0.14
 		var shaft_vec: Vector3 = upper_guide - heel_joint_world
 		var dist_to_guide: float = maxf(0.30, shaft_vec.length())
@@ -325,6 +336,11 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 	var skater_xz := Vector3(owner_skater.global_position.x, 0.0, owner_skater.global_position.z)
 	var hit_radius: float = Puck.PUCK_RADIUS + BLADE_THICKNESS * 0.55
 
+	var blade_y: float = curr_heel.y
+	var blade_bottom_y: float = blade_y - BLADE_HEIGHT * 0.5
+	var blade_top_y: float = blade_y + BLADE_HEIGHT * 0.5
+	var puck_half_h: float = Puck.PUCK_HEIGHT * 0.5
+
 	for node in pucks:
 		if not (node is Puck):
 			continue
@@ -337,7 +353,9 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		if rough_dist_sq > 9.5:
 			continue
 
-		if p_pos.y > BLADE_HEIGHT + Puck.PUCK_HEIGHT * 0.5 + 0.12:
+		var puck_bottom_y: float = p_pos.y - puck_half_h
+		var puck_top_y: float = p_pos.y + puck_half_h
+		if puck_top_y < blade_bottom_y or puck_bottom_y > blade_top_y + 0.12:
 			continue
 
 		if not puck.can_be_swept_by_skater(skater_id):

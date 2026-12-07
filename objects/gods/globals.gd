@@ -1261,8 +1261,8 @@ func get_controls_summary_short(device_id: int) -> String:
 				format_device_binding(device_id, "skate_down"),
 				format_device_binding(device_id, "skate_right"),
 			]
-		return "Move:%s  Stick:Mouse  Loft:LMB/%s  Check:%s" % [mv, sh, ch]
-	return "Move:L-Stick  Stick:R-Stick  Loft:RT/%s  Check:%s" % [sh, ch]
+		return "Move:%s  Stick:Mouse  Lift:LMB  Loft:RMB/%s  Check:%s" % [mv, sh, ch]
+	return "Move:L-Stick  Stick:R-Stick  Lift:LT  Loft:RT/%s  Check:%s" % [sh, ch]
 
 
 func get_pause_controls_text() -> String:
@@ -1281,7 +1281,7 @@ func get_pause_controls_text() -> String:
 	return (
 		"3D MANUAL STICK CONTROLS (Keyboard+Mouse / Gamepad)\n"
 		+ "Skate: %s / L-Stick  |  Stick Angle & Hit Puck: Mouse / R-Stick\n" % [kb_move]
-		+ "Open Blade (Loft Shot): LMB or %s / RT or %s  |  Camera: RMB Drag & C\n" % [
+		+ "Lift Stick: LMB / LT  |  Open Blade (Loft): RMB or %s / RT or %s  |  Camera: MMB Drag & C\n" % [
 			format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
 		]
 		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s  |  Call Pass: %s / %s\n" % [

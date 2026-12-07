@@ -1,4 +1,4 @@
-name: "Deploy to GitHub Pages"
+name: "Deploy and Release"
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   export:
-    name: Export to HTML5
+    name: Export Web and Windows
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -52,3 +52,26 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./build/web
           publish_branch: pages
+
+      - name: Export Windows
+        run: |
+          mkdir -v -p build/windows
+          ~/.local/bin/godot --headless --export-release "Windows Desktop" build/windows/Hockey.exe
+          ls -la build/windows
+          test -f build/windows/Hockey.exe
+          (cd build/windows && zip -r ../Hockey-Windows.zip .)
+
+      - name: Update latest release tag
+        run: |
+          git tag -f latest ${{ github.sha }}
+          git push origin latest --force
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: latest
+          name: "Latest Build"
+          body: "Automated Windows build from `${{ github.ref_name }}` (`${{ github.sha }}`)."
+          make_latest: true
+          files: build/Hockey-Windows.zip

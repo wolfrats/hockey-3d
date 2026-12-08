@@ -316,10 +316,10 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 
 	var autostick_btn := Button.new()
 	autostick_btn.text = "Auto-Stick: OFF"
-	autostick_btn.custom_minimum_size = Vector2(142, 44)
+	autostick_btn.custom_minimum_size = Vector2(174, 44)
 	autostick_btn.focus_mode = Control.FOCUS_NONE
 	autostick_btn.add_theme_font_size_override("font_size", 15)
-	autostick_btn.tooltip_text = "Auto-Stick: automatically handles the puck; hold Shoot to aim & fire, press Pass to pass"
+	autostick_btn.tooltip_text = "Cycle Auto-Stick mode: OFF (manual), ALWAYS (full auto), or OFFENSE (manual until puck control)"
 	autostick_btn.pressed.connect(func(): _toggle_player_auto_stick(slot_idx))
 	actions_hbox.add_child(autostick_btn)
 
@@ -497,8 +497,9 @@ func _toggle_player_auto_stick(slot_idx: int) -> void:
 		var d_idx: int = Globals.player_auto_stick.size()
 		var d_id: int = Globals.player_devices[d_idx] if d_idx < Globals.player_devices.size() else -1
 		Globals.player_auto_stick.append(Globals.get_device_auto_stick(d_id))
-	Globals.player_auto_stick[slot_idx] = not Globals.player_auto_stick[slot_idx]
-	Globals.set_device_auto_stick(Globals.player_devices[slot_idx], Globals.player_auto_stick[slot_idx])
+	var next_mode: int = (int(Globals.player_auto_stick[slot_idx]) + 1) % 3
+	Globals.player_auto_stick[slot_idx] = next_mode
+	Globals.set_device_auto_stick(Globals.player_devices[slot_idx], next_mode)
 	_play_ui_sound("Blip2")
 	update_ui()
 
@@ -726,7 +727,7 @@ func update_ui() -> void:
 			var dev: int = Globals.player_devices[i]
 			var is_home: bool = (Globals.player_teams[i] == 0)
 			var auto_on: bool = Globals.player_auto_swap[i]
-			var auto_stick_on: bool = Globals.player_auto_stick[i]
+			var auto_stick_mode: int = Globals.player_auto_stick[i]
 			var is_custom: bool = Globals.has_custom_bindings(dev)
 			var is_disconnected: bool = (dev >= 0 and not connected_pads.has(dev))
 
@@ -744,7 +745,7 @@ func update_ui() -> void:
 			if is_disconnected:
 				dev_name += " [Off]"
 			(row["device_lbl"] as Label).text = dev_name
-			(row["summary_lbl"] as Label).text = Globals.get_controls_summary_short(dev, auto_stick_on)
+			(row["summary_lbl"] as Label).text = Globals.get_controls_summary_short(dev, auto_stick_mode)
 
 			var home_btn: Button = row["home_btn"]
 			var away_btn: Button = row["away_btn"]
@@ -760,8 +761,9 @@ func update_ui() -> void:
 				_apply_button_styles(away_btn, AWAY_ACTIVE_BG, AWAY_ACTIVE_HOVER, AWAY_ACTIVE_BORDER, Color.WHITE, 2, 7)
 
 			var stick_btn: Button = row["autostick_btn"]
-			if auto_stick_on:
-				stick_btn.text = "Auto-Stick: ON"
+			if auto_stick_mode == Globals.AutoStickMode.ON_ALWAYS:
+				stick_btn.text = "Auto-Stick: ALWAYS"
+				stick_btn.tooltip_text = "Auto-Stick: ALWAYS — automatic stick control & puck pickup; hold Shoot to aim & fire, press Pass to pass"
 				_apply_button_styles(
 					stick_btn,
 					Color(0.11, 0.27, 0.42, 0.94),
@@ -770,8 +772,20 @@ func update_ui() -> void:
 					Color(0.90, 0.98, 1.0),
 					2, 7
 				)
+			elif auto_stick_mode == Globals.AutoStickMode.ON_FOR_OFFENSE:
+				stick_btn.text = "Auto-Stick: OFFENSE"
+				stick_btn.tooltip_text = "Auto-Stick: OFFENSE — manual 3D stick until you gain control of the puck, then automatic stickhandling, shooting & passing"
+				_apply_button_styles(
+					stick_btn,
+					Color(0.24, 0.17, 0.42, 0.94),
+					Color(0.33, 0.23, 0.56, 0.98),
+					Color(0.68, 0.54, 1.0, 0.95),
+					Color(0.95, 0.92, 1.0),
+					2, 7
+				)
 			else:
 				stick_btn.text = "Auto-Stick: OFF"
+				stick_btn.tooltip_text = "Auto-Stick: OFF — full manual 3D stick control at all times"
 				_apply_button_styles(
 					stick_btn,
 					Color(0.14, 0.16, 0.22, 0.88),

@@ -376,6 +376,12 @@ func _try_auto_swap_to_teammate(target_skater: Skater, preferred_player = null) 
 			if "charging" in old_skater:
 				old_skater.charging = false
 			old_skater.ghost = null
+		if "power" in chosen_player:
+			chosen_player.power = 0.0
+		if "auto_swing_timer" in chosen_player:
+			chosen_player.auto_swing_timer = 0.0
+		if chosen_player.has_method("_hide_aim_arrow"):
+			chosen_player._hide_aim_arrow()
 		target_skater.ghost = chosen_player
 		chosen_player.skater = target_skater
 		return true

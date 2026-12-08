@@ -125,8 +125,14 @@ const DEFAULT_JOYPAD_BINDINGS: Dictionary = {
 var player_devices: Array[int] = []
 var player_teams: Array[int] = []
 var player_auto_swap: Array[bool] = []
-var player_auto_stick: Array[bool] = []
-var device_auto_stick: Dictionary = {} # device_id -> bool (persisted per-device preference)
+var player_auto_stick: Array[int] = [] # AutoStickMode per player slot
+var device_auto_stick: Dictionary = {} # device_id -> int (AutoStickMode, persisted per-device preference)
+
+enum AutoStickMode {
+	OFF = 0,
+	ON_ALWAYS = 1,
+	ON_FOR_OFFENSE = 2,
+}
 var player_colors: Array[Color] = [Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW]
 var player_colors_map = {}
 var keyboard_bindings: Dictionary = {} # device_id (-2 or -3) -> Dictionary[action -> int physical_keycode]
@@ -1320,24 +1326,31 @@ func get_device_display_name(device_id: int) -> String:
 	return "Pad %d (%s)" % [device_id + 1, raw_name]
 
 
-func get_device_auto_stick(device_id: int) -> bool:
-	return bool(device_auto_stick.get(device_id, false))
+func get_device_auto_stick(device_id: int) -> int:
+	var raw = device_auto_stick.get(device_id, AutoStickMode.OFF)
+	if raw is bool:
+		return AutoStickMode.ON_ALWAYS if raw else AutoStickMode.OFF
+	return clampi(int(raw), AutoStickMode.OFF, AutoStickMode.ON_FOR_OFFENSE)
 
 
-func set_device_auto_stick(device_id: int, enabled: bool) -> void:
-	device_auto_stick[device_id] = enabled
+func set_device_auto_stick(device_id: int, mode: int) -> void:
+	device_auto_stick[device_id] = clampi(mode, AutoStickMode.OFF, AutoStickMode.ON_FOR_OFFENSE)
 	save_settings()
 
 
-func is_player_auto_stick(player_index: int, device_id: int = -1) -> bool:
+func get_player_auto_stick_mode(player_index: int, device_id: int = -1) -> int:
 	if player_index >= 0 and player_index < player_auto_stick.size():
-		return player_auto_stick[player_index]
+		return clampi(int(player_auto_stick[player_index]), AutoStickMode.OFF, AutoStickMode.ON_FOR_OFFENSE)
 	if device_id != -1:
 		return get_device_auto_stick(device_id)
-	return false
+	return AutoStickMode.OFF
 
 
-func get_controls_summary_short(device_id: int, auto_stick: bool = false) -> String:
+func is_player_auto_stick(player_index: int, device_id: int = -1) -> bool:
+	return get_player_auto_stick_mode(player_index, device_id) != AutoStickMode.OFF
+
+
+func get_controls_summary_short(device_id: int, auto_stick_mode: int = AutoStickMode.OFF) -> String:
 	var sh: String = format_device_binding(device_id, "shoot")
 	var pa: String = format_device_binding(device_id, "pass")
 	var ch: String = format_device_binding(device_id, "check")
@@ -1355,11 +1368,15 @@ func get_controls_summary_short(device_id: int, auto_stick: bool = false) -> Str
 				format_device_binding(device_id, "skate_down"),
 				format_device_binding(device_id, "skate_right"),
 			]
-		if auto_stick:
+		if auto_stick_mode == AutoStickMode.ON_ALWAYS:
 			return "Move/Aim:%s  Shoot:%s (Hold)  Pass:%s  Check:%s" % [mv, sh, pa, ch]
+		if auto_stick_mode == AutoStickMode.ON_FOR_OFFENSE:
+			return "Move:%s  Def:Mouse  Off:Shoot %s / Pass %s" % [mv, sh, pa]
 		return "Move:%s  Stick:Mouse  Lift:LMB  Loft:RMB/%s  Check:%s" % [mv, sh, ch]
-	if auto_stick:
+	if auto_stick_mode == AutoStickMode.ON_ALWAYS:
 		return "Move/Aim:L-Stick  Shoot:%s (Hold)  Pass:%s  Check:%s" % [sh, pa, ch]
+	if auto_stick_mode == AutoStickMode.ON_FOR_OFFENSE:
+		return "Move:L-Stick  Def:R-Stick  Off:Shoot %s / Pass %s" % [sh, pa]
 	return "Move:L-Stick  Stick:R-Stick  Lift:LT  Loft:RT/%s  Check:%s" % [sh, ch]
 
 
@@ -1376,19 +1393,23 @@ func get_pause_controls_text() -> String:
 		if dev >= 0:
 			pad_id = dev
 			break
-	var any_auto_stick: bool = false
-	var any_manual_stick: bool = false
+	var any_auto_always: bool = false
+	var any_auto_offense: bool = false
+	var any_manual_only: bool = false
 	if manager != null and manager.has_method("get_active_players"):
 		for p in manager.get_active_players():
-			if p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled():
-				any_auto_stick = true
+			var mode: int = p.get_auto_stick_mode() if p.has_method("get_auto_stick_mode") else (AutoStickMode.ON_ALWAYS if (p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled()) else AutoStickMode.OFF)
+			if mode == AutoStickMode.ON_ALWAYS:
+				any_auto_always = true
+			elif mode == AutoStickMode.ON_FOR_OFFENSE:
+				any_auto_offense = true
 			else:
-				any_manual_stick = true
-	if not any_auto_stick and not any_manual_stick:
-		any_manual_stick = true
+				any_manual_only = true
+	if not any_auto_always and not any_auto_offense and not any_manual_only:
+		any_manual_only = true
 
 	var stick_lines: String = ""
-	if any_auto_stick and not any_manual_stick:
+	if any_auto_always and not any_auto_offense and not any_manual_only:
 		stick_lines = (
 			"AUTO-STICK CONTROLS (Keyboard / Gamepad)\n"
 			+ "Skate & Aim: %s / L-Stick  |  Hold Shoot (%s / %s): Aim & Charge, Release to Fire\n" % [
@@ -1407,7 +1428,12 @@ func get_pause_controls_text() -> String:
 				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
 			]
 		)
-		if any_auto_stick:
+		if any_auto_offense and not any_auto_always:
+			stick_lines += "Auto-Stick (Offense): Manual stick until puck control; with puck hold %s / %s to Shoot  |  %s / %s to Pass\n" % [
+				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+				format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
+			]
+		elif any_auto_always or any_auto_offense:
 			stick_lines += "Auto-Stick Mode: Hold %s / %s to Aim & Shoot  |  %s / %s to Pass\n" % [
 				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
 				format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
@@ -1465,7 +1491,10 @@ func load_settings() -> void:
 				if key.begins_with("auto_stick_"):
 					var dev_str_as: String = key.trim_prefix("auto_stick_")
 					if dev_str_as.is_valid_int():
-						device_auto_stick[int(dev_str_as)] = bool(raw)
+						if raw is bool:
+							device_auto_stick[int(dev_str_as)] = AutoStickMode.ON_ALWAYS if raw else AutoStickMode.OFF
+						else:
+							device_auto_stick[int(dev_str_as)] = clampi(int(raw), AutoStickMode.OFF, AutoStickMode.ON_FOR_OFFENSE)
 					continue
 				if not (raw is Dictionary):
 					continue
@@ -1510,7 +1539,7 @@ func save_settings() -> void:
 	for dev_id in joypad_bindings.keys():
 		config.set_value("Controls", "joy_%d" % int(dev_id), joypad_bindings[dev_id])
 	for dev_id in device_auto_stick.keys():
-		config.set_value("Controls", "auto_stick_%d" % int(dev_id), bool(device_auto_stick[dev_id]))
+		config.set_value("Controls", "auto_stick_%d" % int(dev_id), clampi(int(device_auto_stick[dev_id]), AutoStickMode.OFF, AutoStickMode.ON_FOR_OFFENSE))
 	config.save(save_path)
 
 

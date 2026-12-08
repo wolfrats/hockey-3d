@@ -1576,15 +1576,21 @@ func _update_hud_hint() -> void:
 	if hud_hint_label == null:
 		return
 	var cam_names := ["3rd-Person Follow", "Puck Lock", "Broadcast 3D"]
-	var any_auto: bool = false
-	var any_manual: bool = false
+	var any_always: bool = false
+	var any_offense: bool = false
+	var any_off: bool = false
 	for p in get_active_players():
-		if p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled():
-			any_auto = true
+		var mode: int = p.get_auto_stick_mode() if p.has_method("get_auto_stick_mode") else (Globals.AutoStickMode.ON_ALWAYS if (p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled()) else Globals.AutoStickMode.OFF)
+		if mode == Globals.AutoStickMode.ON_ALWAYS:
+			any_always = true
+		elif mode == Globals.AutoStickMode.ON_FOR_OFFENSE:
+			any_offense = true
 		else:
-			any_manual = true
-	if any_auto and not any_manual:
+			any_off = true
+	if any_always and not any_offense and not any_off:
 		hud_hint_label.text = "WASD/L-Stick: Skate & Aim  |  Hold Shoot: Aim & Fire  |  Pass: Pass/Call  |  Check: Check  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
+	elif any_offense and not any_always and not any_off:
+		hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Manual Stick (Off-Puck)  |  With Puck: Hold Shoot / Pass  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
 	else:
 		hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick  |  LMB/LT: Lift Stick  |  RMB/Space/RT: Loft Blade  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
 

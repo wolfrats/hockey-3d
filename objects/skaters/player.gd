@@ -45,8 +45,22 @@ func _ready() -> void:
 	_build_aim_arrow_3d()
 
 
+func get_auto_stick_mode() -> int:
+	return Globals.get_player_auto_stick_mode(player_index, device_id)
+
+
 func is_auto_stick_enabled() -> bool:
-	return Globals.is_player_auto_stick(player_index, device_id)
+	return get_auto_stick_mode() != Globals.AutoStickMode.OFF
+
+
+func is_auto_stick_active_for(cur_skater) -> bool:
+	var mode: int = get_auto_stick_mode()
+	if mode == Globals.AutoStickMode.ON_ALWAYS:
+		return true
+	if mode == Globals.AutoStickMode.ON_FOR_OFFENSE:
+		if cur_skater is Skater:
+			return cur_skater.puck != null and is_instance_valid(cur_skater.puck) and cur_skater.puck.posessor == cur_skater
+	return false
 
 
 func _build_indicator_3d() -> void:
@@ -385,8 +399,9 @@ func handle_faceoff_stick(delta: float, cur_skater: Skater, puck_node: Puck) -> 
 	self.skater = cur_skater
 	_hide_aim_arrow()
 	power = 0.0
+	auto_swing_timer = 0.0
 	cur_skater.charging = false
-	if is_auto_stick_enabled():
+	if get_auto_stick_mode() == Globals.AutoStickMode.ON_ALWAYS:
 		if cur_skater.stick:
 			cur_skater.stick.suppress_aim_reticle = true
 		var to_p: Vector3 = puck_node.global_position - cur_skater.global_position
@@ -442,11 +457,13 @@ func _physics_process(_delta: float) -> void:
 	else:
 		visible = true
 		global_position = Vector3(skater.global_position.x, 0.0, skater.global_position.z)
-		if not is_auto_stick_enabled() or not (skater is Skater) or not skater.charging or skater.anim_state != "" or skater.knocked_over > Globals.ticks or (Globals.manager != null and Globals.manager.is_replay):
+		if not is_auto_stick_active_for(skater) or not (skater is Skater) or not skater.charging or skater.anim_state != "" or skater.knocked_over > Globals.ticks or (Globals.manager != null and Globals.manager.is_replay):
 			_hide_aim_arrow()
-			if skater is Skater and (skater.anim_state != "" or skater.knocked_over > Globals.ticks):
+			if skater is Skater and (not is_auto_stick_active_for(skater) or skater.anim_state != "" or skater.knocked_over > Globals.ticks):
 				power = 0.0
 				skater.charging = false
+				if skater.anim_state != "" or skater.knocked_over > Globals.ticks:
+					auto_swing_timer = 0.0
 		if stamina_bar_fill != null and "health" in skater and "statbook" in skater and skater.statbook and skater.statbook.max_health > 0.0:
 			var ratio: float = clampf(skater.health / skater.statbook.max_health, 0.0, 1.0)
 			stamina_bar_fill.scale.x = maxf(0.01, ratio)
@@ -484,6 +501,7 @@ func _physics_process(_delta: float) -> void:
 				if "sprinting" in skater:
 					skater.sprinting = false
 				power = 0.0
+				auto_swing_timer = 0.0
 				_hide_aim_arrow()
 				skater.ghost = null
 				newskater.ghost = self
@@ -608,8 +626,8 @@ func _handle_auto_stick(delta: float, cur_skater: Skater, world_move: Vector3) -
 	if cur_skater.puck != null and (not is_instance_valid(cur_skater.puck) or cur_skater.puck.posessor != cur_skater):
 		cur_skater.puck = null
 
-	# Gain control of nearby loose puck automatically
-	if cur_skater.puck == null:
+	# Gain control of nearby loose puck automatically (On Always mode only)
+	if cur_skater.puck == null and get_auto_stick_mode() == Globals.AutoStickMode.ON_ALWAYS:
 		var closest_p: Puck = null
 		var best_dist: float = INF
 		var sk_xz := Vector2(cur_skater.global_position.x, cur_skater.global_position.z)
@@ -650,7 +668,7 @@ func _handle_auto_stick(delta: float, cur_skater: Skater, world_move: Vector3) -
 			_call_ai_teammate_for_pass(cur_skater)
 
 	# Shoot button: hold to aim & charge with arrow (like ../hockey), release to fire!
-	if is_action_just_pressed_custom("shoot"):
+	if is_action_just_pressed_custom("shoot") or (is_action_pressed_custom("shoot") and not cur_skater.charging):
 		if world_move.length_squared() > 0.01:
 			shot_dir = world_move.normalized()
 		elif cur_skater.facing_dir.length_squared() > 0.01:
@@ -724,15 +742,21 @@ func _handle_auto_stick(delta: float, cur_skater: Skater, world_move: Vector3) -
 			cur_skater.set_stick_control(windup_ang, lerpf(1.25, 1.55, power), power * 0.75, power * 0.40)
 		else:
 			var near_puck: Puck = Globals.get_closest_active_puck(cur_skater.global_position)
+			var aimed_at_puck: bool = false
 			if near_puck != null and near_puck.visible and not near_puck.freeze and cur_skater.global_position.distance_to(near_puck.global_position) < 4.5:
 				var to_p: Vector3 = near_puck.global_position - cur_skater.global_position
 				to_p.y = 0.0
 				if to_p.length_squared() > 0.01:
 					cur_skater.set_stick_control(atan2(to_p.z, to_p.x), clampf(to_p.length(), 1.05, 1.55), 0.0, 0.0)
-					return
-			var f: Vector3 = cur_skater.facing_dir
-			var f_ang: float = atan2(f.z, f.x) if f.length_squared() > 0.01 else (0.0 if cur_skater.home_team else PI)
-			cur_skater.set_stick_control(wrapf(f_ang + 0.18, -PI, PI), Stick3D.DEFAULT_REACH, 0.0, 0.0)
+					aimed_at_puck = true
+			if not aimed_at_puck:
+				var f: Vector3 = cur_skater.facing_dir
+				var f_ang: float = atan2(f.z, f.x) if f.length_squared() > 0.01 else (0.0 if cur_skater.home_team else PI)
+				cur_skater.set_stick_control(wrapf(f_ang + 0.18, -PI, PI), Stick3D.DEFAULT_REACH, 0.0, 0.0)
+
+	if cur_skater.stick:
+		stick_world_angle = cur_skater.stick.current_angle
+		_stick_initialized = true
 
 
 func handle(delta: float, cur_skater) -> void:
@@ -740,6 +764,7 @@ func handle(delta: float, cur_skater) -> void:
 	if cur_skater is Skater and (cur_skater.anim_state == "fighting" or cur_skater.anim_state == "fight_spectate"):
 		_hide_aim_arrow()
 		power = 0.0
+		auto_swing_timer = 0.0
 		cur_skater.charging = false
 		return
 
@@ -765,7 +790,10 @@ func handle(delta: float, cur_skater) -> void:
 	if "sprinting" in cur_skater:
 		cur_skater.sprinting = is_action_pressed_custom("sprint")
 
-	if cur_skater is Skater and is_auto_stick_enabled():
+	if cur_skater is Skater and cur_skater.puck != null and (not is_instance_valid(cur_skater.puck) or cur_skater.puck.posessor != cur_skater):
+		cur_skater.puck = null
+
+	if cur_skater is Skater and is_auto_stick_active_for(cur_skater):
 		_handle_auto_stick(delta, cur_skater, world_move)
 		return
 
@@ -773,8 +801,6 @@ func handle(delta: float, cur_skater) -> void:
 	power = 0.0
 	if cur_skater is Skater:
 		cur_skater.charging = false
-		if cur_skater.stick:
-			cur_skater.stick.suppress_aim_reticle = false
 
 	# Call for pass from AI teammate (they physically swing their stick to pass to you!)
 	if cur_skater is Skater and is_action_just_pressed_custom("pass"):
@@ -783,10 +809,20 @@ func handle(delta: float, cur_skater) -> void:
 	# Skating impulse in 3D camera-relative XZ plane
 	cur_skater.impulse(world_move.x, world_move.z)
 
-	# Purely manual 3D stick angle/reach/loft control!
+	# Purely manual 3D stick angle/reach/loft control (or brief follow-through right after an Auto-Stick shot/pass)
 	if cur_skater is Skater:
-		_update_stick_aim_from_input(cur_skater, cam_axes)
-		# If skating slowly, gently face toward stick aim so body posture follows stickhandling
-		if world_move.length_squared() < 0.04:
-			var aim_dir := Vector3(cos(stick_world_angle), 0.0, sin(stick_world_angle))
-			cur_skater.facing_dir = cur_skater.facing_dir.lerp(aim_dir, 0.14).normalized()
+		if auto_swing_timer > 0.0:
+			auto_swing_timer = maxf(0.0, auto_swing_timer - delta)
+			if cur_skater.stick:
+				cur_skater.stick.suppress_aim_reticle = true
+			cur_skater.set_stick_control(auto_swing_follow_angle, 1.58, auto_swing_loft, 0.0)
+			stick_world_angle = auto_swing_follow_angle
+			_stick_initialized = true
+		else:
+			if cur_skater.stick:
+				cur_skater.stick.suppress_aim_reticle = false
+			_update_stick_aim_from_input(cur_skater, cam_axes)
+			# If skating slowly, gently face toward stick aim so body posture follows stickhandling
+			if world_move.length_squared() < 0.04:
+				var aim_dir := Vector3(cos(stick_world_angle), 0.0, sin(stick_world_angle))
+				cur_skater.facing_dir = cur_skater.facing_dir.lerp(aim_dir, 0.14).normalized()

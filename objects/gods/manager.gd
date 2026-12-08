@@ -27,6 +27,7 @@ var main_camera: Camera3D
 var pause_menu: PauseMenu = null
 var fight_controller: FightController = null
 var mites_controller: MitesController = null
+var ice_spray_pool: IceSpray3D = null
 
 # Third-person camera state
 enum CameraMode {
@@ -107,6 +108,10 @@ func _ready() -> void:
 	pause_menu = PAUSE_MENU_SCRIPT.new()
 	pause_menu.manager = self
 	add_child(pause_menu)
+
+	ice_spray_pool = IceSpray3D.new()
+	ice_spray_pool.name = "IceSprayPool3D"
+	add_child(ice_spray_pool)
 
 	setup_multiplayer()
 
@@ -192,6 +197,14 @@ func cycle_camera_mode() -> void:
 
 func add_camera_shake(amount: float) -> void:
 	cam_shake = minf(0.65, cam_shake + amount)
+
+
+func spawn_ice_spray(origin: Vector3, direction: Vector3, count: int = 12, speed: float = 4.0) -> void:
+	if ice_spray_pool == null or not is_instance_valid(ice_spray_pool):
+		ice_spray_pool = IceSpray3D.new()
+		ice_spray_pool.name = "IceSprayPool3D"
+		add_child(ice_spray_pool)
+	ice_spray_pool.emit_burst(origin, direction, count, speed)
 
 
 func get_rink_builder() -> RinkBuilder3D:

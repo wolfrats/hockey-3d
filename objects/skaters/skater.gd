@@ -502,9 +502,7 @@ func impulse(dx: float, dz: float) -> void:
 			# Extra edge braking bite!
 			apply_central_force(-horiz_vel.normalized() * mass * 10.0)
 			if Globals.manager != null:
-				var spray := IceSpray3D.new()
-				Globals.manager.add_child(spray)
-				spray.setup(global_position + Vector3(0.0, 0.08, 0.0), horiz_vel.normalized(), 10, 3.8)
+				Globals.manager.spawn_ice_spray(global_position + Vector3(0.0, 0.08, 0.0), horiz_vel.normalized(), 10, 3.8)
 
 
 func _physics_process(delta: float) -> void:

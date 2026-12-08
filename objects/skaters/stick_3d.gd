@@ -43,8 +43,8 @@ var has_prev_pose: bool = false
 var top_hand_world: Vector3 = Vector3.ZERO
 var bottom_hand_world: Vector3 = Vector3.ZERO
 
-# Visual & physics nodes
-var blade_body: AnimatableBody3D = null
+# Visual pivot nodes
+var blade_body: Node3D = null
 var blade_visual: Node3D = null
 var shaft_pivot: Node3D = null
 var shaft_stripe_mat: StandardMaterial3D = null
@@ -134,22 +134,10 @@ func set_team_accent(col: Color) -> void:
 
 
 func _build_stick_nodes() -> void:
-	# 3D blade pivot node (physics contact with Puck is resolved continuously via sub-stepped 3D sweep below)
-	blade_body = AnimatableBody3D.new()
+	# 3D blade pivot node (physics contact with Puck is resolved continuously via sub-stepped 3D sweep below,
+	# so no separate physics collider is attached to avoid Jolt fighting the swept resolver)
+	blade_body = Node3D.new()
 	blade_body.name = "BladeBody"
-	blade_body.collision_layer = 16
-	blade_body.collision_mask = 0
-	blade_body.sync_to_physics = false
-	var bphys := PhysicsMaterial.new()
-	bphys.friction = 0.35
-	bphys.bounce = 0.06
-	blade_body.physics_material_override = bphys
-
-	var bcol := CollisionShape3D.new()
-	var bshape := BoxShape3D.new()
-	bshape.size = Vector3(BLADE_LENGTH, BLADE_HEIGHT, BLADE_THICKNESS)
-	bcol.shape = bshape
-	blade_body.add_child(bcol)
 
 	blade_visual = Node3D.new()
 	blade_visual.name = "BladeVisual"
@@ -201,10 +189,6 @@ func set_stick_active(active: bool) -> void:
 		return
 	stick_visible = active
 	visible = active
-	if blade_body:
-		var col := blade_body.get_child(0) as CollisionShape3D
-		if col:
-			col.set_deferred("disabled", not active)
 
 
 func get_blade_world_position() -> Vector3:
@@ -398,9 +382,9 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		var push_n: Vector3 = push_vec.normalized() if push_vec.length_squared() > 0.0001 else (rel_vel.normalized() if rel_speed > 0.1 else tan_dir)
 
 		var pen: float = hit_radius - hit_dist
+		var sep_xz := Vector2.ZERO
 		if pen > 0.002:
-			puck.global_position.x += push_n.x * (pen + 0.004)
-			puck.global_position.z += push_n.z * (pen + 0.004)
+			sep_xz = Vector2(push_n.x, push_n.z) * (pen + 0.004)
 
 		if swing_speed < 4.8:
 			var cushion_blend: float = clampf(delta * 26.0, 0.0, 0.85)
@@ -409,7 +393,7 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 			var soft_blade_vel: Vector3 = Vector3(skater_vel.x, 0.0, skater_vel.z) + blade_sweep_vel * MOMENTUM_TRANSFER_SCALE
 			var target_vel: Vector3 = soft_blade_vel + push_n * maxf(0.0, pen * 4.0)
 			var blended_xz: Vector3 = puck_vel_xz.lerp(target_vel, cushion_blend)
-			puck.linear_velocity = Vector3(blended_xz.x, puck.linear_velocity.y * 0.45, blended_xz.z)
+			puck.apply_stick_contact(sep_xz, Vector3(blended_xz.x, puck.linear_velocity.y * 0.45, blended_xz.z))
 			puck.register_touch(owner_skater, rel_speed * 0.4)
 			if rel_speed > 2.5 and _sound_cd <= 0.0:
 				_sound_cd = 0.12
@@ -433,8 +417,7 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 			elif out_speed > 9.5:
 				vy = maxf(vy, clampf((out_speed - 9.0) * 0.16, 0.3, 1.5))
 
-			puck.linear_velocity = Vector3(new_vel_xz.x, vy, new_vel_xz.z)
-			puck.angular_velocity = Vector3(0.0, angular_velocity * 0.8, 0.0)
+			puck.apply_stick_contact(sep_xz, Vector3(new_vel_xz.x, vy, new_vel_xz.z), true, Vector3(0.0, angular_velocity * 0.8, 0.0))
 			puck.mark_swept_by_skater(skater_id, 0.075)
 			puck.register_touch(owner_skater, out_speed)
 
@@ -453,11 +436,8 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 
 
 func _spawn_ice_spray(origin: Vector3, dir: Vector3, count: int, spd: float) -> void:
-	if Globals.manager == null:
-		return
-	var spray := IceSpray3D.new()
-	Globals.manager.add_child(spray)
-	spray.setup(origin + Vector3(0.0, 0.06, 0.0), dir, count, spd)
+	if Globals.manager != null:
+		Globals.manager.spawn_ice_spray(origin + Vector3(0.0, 0.06, 0.0), dir, count, spd)
 
 
 func _closest_point_on_segment_xz(p: Vector3, a: Vector3, b: Vector3) -> Vector3:

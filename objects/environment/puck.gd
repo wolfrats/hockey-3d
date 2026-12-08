@@ -27,6 +27,12 @@ var shadow_disc: MeshInstance3D = null
 var ring_mesh: MeshInstance3D = null
 var _board_sound_cd: float = 0.0
 var _stick_hit_cooldowns: Dictionary = {} # skater_id -> float
+var _col_node: CollisionShape3D = null
+var _pending_stick_sep: Vector2 = Vector2.ZERO
+var _has_pending_stick_vel: bool = false
+var _pending_stick_vel: Vector3 = Vector3.ZERO
+var _has_pending_stick_ang_vel: bool = false
+var _pending_stick_ang_vel: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -35,7 +41,7 @@ func _ready() -> void:
 	reset_position = initial_position
 
 	collision_layer = 2
-	collision_mask = 31 # Ice/Boards/Posts(1) | Pucks(2) | Skaters(4) | Goalies(8) | Sticks(16)
+	collision_mask = 15 # Ice/Boards/Posts(1) | Pucks(2) | Skaters(4) | Goalies(8) — Stick contact is handled by Stick3D sweep
 	mass = 0.17
 	gravity_scale = 1.0
 	continuous_cd = true
@@ -51,7 +57,8 @@ func _ready() -> void:
 	phys.bounce = 0.52
 	physics_material_override = phys
 
-	if get_node_or_null("CollisionShape3D") == null:
+	_col_node = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if _col_node == null:
 		var col := CollisionShape3D.new()
 		col.name = "CollisionShape3D"
 		var cyl := CylinderShape3D.new()
@@ -59,6 +66,7 @@ func _ready() -> void:
 		cyl.height = PUCK_HEIGHT
 		col.shape = cyl
 		add_child(col)
+		_col_node = col
 
 	_build_visuals()
 
@@ -141,8 +149,23 @@ func home(target_pos: Vector3 = Vector3(INF, INF, INF)) -> void:
 	last_possessor_info = {}
 	assist_possessor_info = {}
 	_stick_hit_cooldowns.clear()
+	_pending_stick_sep = Vector2.ZERO
+	_has_pending_stick_vel = false
+	_has_pending_stick_ang_vel = false
 	if trail:
 		trail.clear()
+
+
+func apply_stick_contact(sep_xz: Vector2, new_vel: Vector3, set_ang_vel: bool = false, new_ang_vel: Vector3 = Vector3.ZERO) -> void:
+	sleeping = false
+	_pending_stick_sep += sep_xz
+	_has_pending_stick_vel = true
+	_pending_stick_vel = new_vel
+	linear_velocity = new_vel
+	if set_ang_vel:
+		_has_pending_stick_ang_vel = true
+		_pending_stick_ang_vel = new_ang_vel
+		angular_velocity = new_ang_vel
 
 
 func can_be_swept_by_skater(skater_id: int) -> bool:
@@ -233,9 +256,10 @@ func _physics_process(delta: float) -> void:
 	for sid in expired:
 		_stick_hit_cooldowns.erase(sid)
 
-	var col_node := get_node_or_null("CollisionShape3D") as CollisionShape3D
-	if col_node:
-		col_node.disabled = freeze or not colidable
+	if _col_node:
+		var should_disable: bool = freeze or not colidable
+		if _col_node.disabled != should_disable:
+			_col_node.disabled = should_disable
 
 	var is_replay: bool = Globals.manager != null and Globals.manager.is_replay
 
@@ -279,9 +303,31 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
 		needs_reset = false
+		_pending_stick_sep = Vector2.ZERO
+		_has_pending_stick_vel = false
+		_has_pending_stick_ang_vel = false
 		if trail:
 			trail.clear()
 		return
+
+	if _pending_stick_sep.length_squared() > 0.000001:
+		var sep: Vector2 = _pending_stick_sep
+		var sep_len: float = sep.length()
+		if sep_len > 0.25:
+			sep = sep * (0.25 / sep_len)
+		var t_sep: Transform3D = state.transform
+		t_sep.origin.x = clampf(t_sep.origin.x + sep.x, -Globals.RINK_HALF_LENGTH + PUCK_RADIUS, Globals.RINK_HALF_LENGTH - PUCK_RADIUS)
+		t_sep.origin.z = clampf(t_sep.origin.z + sep.y, -Globals.RINK_HALF_WIDTH + PUCK_RADIUS, Globals.RINK_HALF_WIDTH - PUCK_RADIUS)
+		state.transform = t_sep
+		_pending_stick_sep = Vector2.ZERO
+
+	if _has_pending_stick_vel:
+		state.linear_velocity = _pending_stick_vel
+		_has_pending_stick_vel = false
+
+	if _has_pending_stick_ang_vel:
+		state.angular_velocity = _pending_stick_ang_vel
+		_has_pending_stick_ang_vel = false
 
 	# Clamp maximum physical speed so physics stays stable
 	var spd: float = state.linear_velocity.length()

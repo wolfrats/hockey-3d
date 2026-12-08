@@ -51,6 +51,7 @@ var shaft_stripe_mat: StandardMaterial3D = null
 var aim_reticle: MeshInstance3D = null
 var aim_reticle_mat: StandardMaterial3D = null
 var stick_visible: bool = true
+var suppress_aim_reticle: bool = false
 
 var _sound_cd: float = 0.0
 
@@ -234,9 +235,9 @@ func step_physics(delta: float, is_human: bool, can_collide: bool) -> void:
 
 	_update_visual_and_body(false)
 
-	# Show target reticle for human player
+	# Show target reticle for human player (hidden in Auto-Stick mode)
 	if aim_reticle:
-		aim_reticle.visible = is_human and can_collide
+		aim_reticle.visible = is_human and can_collide and not suppress_aim_reticle
 		if aim_reticle.visible:
 			var o: Vector3 = owner_skater.global_position
 			var tr := Vector3(cos(target_angle), 0.0, sin(target_angle)) * clamped_reach
@@ -345,6 +346,12 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		if not puck.can_be_swept_by_skater(skater_id):
 			continue
 
+		if puck.posessor != null:
+			if puck.posessor == owner_skater:
+				continue
+			if is_instance_valid(puck.posessor) and puck.posessor.home_team == owner_skater.home_team:
+				continue
+
 		var hit_found: bool = false
 		var hit_closest: Vector3 = Vector3.ZERO
 		var hit_dist: float = INF
@@ -365,6 +372,13 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 
 		if not hit_found:
 			continue
+
+		# Opposing stick poke/sweep dislodges an Auto-Stick puck carrier cleanly!
+		if puck.posessor != null and is_instance_valid(puck.posessor) and puck.posessor.home_team != owner_skater.home_team:
+			puck.release_posessor(0.45)
+		elif puck.posessor == null and owner_skater.ghost != null and owner_skater.ghost.has_method("try_acquire_puck_from_stick"):
+			if owner_skater.ghost.try_acquire_puck_from_stick(owner_skater, puck):
+				continue
 
 		var r_vec: Vector3 = Vector3(hit_closest.x - skater_xz.x, 0.0, hit_closest.z - skater_xz.z)
 		var r_len: float = maxf(0.2, r_vec.length())

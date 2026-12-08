@@ -238,7 +238,7 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 
 	# Player Identity Column
 	var id_vbox := VBoxContainer.new()
-	id_vbox.custom_minimum_size = Vector2(215, 0)
+	id_vbox.custom_minimum_size = Vector2(195, 0)
 	id_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	id_vbox.add_theme_constant_override("separation", 3)
 	joined_box.add_child(id_vbox)
@@ -279,7 +279,7 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 	var track_panel := PanelContainer.new()
 	track_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	track_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	track_panel.custom_minimum_size = Vector2(290, 52)
+	track_panel.custom_minimum_size = Vector2(210, 52)
 	track_panel.add_theme_stylebox_override(
 		"panel",
 		_make_stylebox(Color(0.05, 0.07, 0.11, 0.95), Color(0.24, 0.30, 0.42, 0.9), 2, 9, 4, 4)
@@ -314,9 +314,18 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 	actions_hbox.add_theme_constant_override("separation", 8)
 	joined_box.add_child(actions_hbox)
 
+	var autostick_btn := Button.new()
+	autostick_btn.text = "Auto-Stick: OFF"
+	autostick_btn.custom_minimum_size = Vector2(142, 44)
+	autostick_btn.focus_mode = Control.FOCUS_NONE
+	autostick_btn.add_theme_font_size_override("font_size", 15)
+	autostick_btn.tooltip_text = "Auto-Stick: automatically handles the puck; hold Shoot to aim & fire, press Pass to pass"
+	autostick_btn.pressed.connect(func(): _toggle_player_auto_stick(slot_idx))
+	actions_hbox.add_child(autostick_btn)
+
 	var autoswap_btn := Button.new()
 	autoswap_btn.text = "Auto-Swap: ON"
-	autoswap_btn.custom_minimum_size = Vector2(146, 44)
+	autoswap_btn.custom_minimum_size = Vector2(140, 44)
 	autoswap_btn.focus_mode = Control.FOCUS_NONE
 	autoswap_btn.add_theme_font_size_override("font_size", 15)
 	autoswap_btn.tooltip_text = "Automatically switch to the skater nearest the puck or fight"
@@ -325,7 +334,7 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 
 	var controls_btn := Button.new()
 	controls_btn.text = "Controls"
-	controls_btn.custom_minimum_size = Vector2(124, 44)
+	controls_btn.custom_minimum_size = Vector2(110, 44)
 	controls_btn.focus_mode = Control.FOCUS_NONE
 	controls_btn.add_theme_font_size_override("font_size", 16)
 	controls_btn.tooltip_text = "Rebind this player's keys or controller buttons"
@@ -420,6 +429,7 @@ func _create_player_slot_row(slot_idx: int) -> Dictionary:
 		"summary_lbl": summary_lbl,
 		"home_btn": home_btn,
 		"away_btn": away_btn,
+		"autostick_btn": autostick_btn,
 		"autoswap_btn": autoswap_btn,
 		"controls_btn": controls_btn,
 		"leave_btn": leave_btn,
@@ -437,6 +447,7 @@ func _join_device(device_id: int) -> void:
 	Globals.player_devices.append(device_id)
 	Globals.player_teams.append(0) # Default to Home (0)
 	Globals.player_auto_swap.append(true)
+	Globals.player_auto_stick.append(Globals.get_device_auto_stick(device_id))
 	_play_ui_sound("Blip2")
 	update_ui()
 
@@ -451,6 +462,8 @@ func _remove_player(slot_idx: int) -> void:
 		Globals.player_teams.remove_at(slot_idx)
 	if slot_idx < Globals.player_auto_swap.size():
 		Globals.player_auto_swap.remove_at(slot_idx)
+	if slot_idx < Globals.player_auto_stick.size():
+		Globals.player_auto_stick.remove_at(slot_idx)
 	_play_ui_sound("Blip1")
 	update_ui()
 
@@ -473,6 +486,19 @@ func _toggle_player_auto_swap(slot_idx: int) -> void:
 	while Globals.player_auto_swap.size() <= slot_idx:
 		Globals.player_auto_swap.append(true)
 	Globals.player_auto_swap[slot_idx] = not Globals.player_auto_swap[slot_idx]
+	_play_ui_sound("Blip2")
+	update_ui()
+
+
+func _toggle_player_auto_stick(slot_idx: int) -> void:
+	if slot_idx < 0 or slot_idx >= Globals.player_devices.size():
+		return
+	while Globals.player_auto_stick.size() <= slot_idx:
+		var d_idx: int = Globals.player_auto_stick.size()
+		var d_id: int = Globals.player_devices[d_idx] if d_idx < Globals.player_devices.size() else -1
+		Globals.player_auto_stick.append(Globals.get_device_auto_stick(d_id))
+	Globals.player_auto_stick[slot_idx] = not Globals.player_auto_stick[slot_idx]
+	Globals.set_device_auto_stick(Globals.player_devices[slot_idx], Globals.player_auto_stick[slot_idx])
 	_play_ui_sound("Blip2")
 	update_ui()
 
@@ -516,6 +542,10 @@ func _input(event: InputEvent) -> void:
 				_toggle_player_auto_swap(kb1_idx)
 				get_viewport().set_input_as_handled()
 				return
+			elif ev_code == int(kb1.get("shoot", KEY_SPACE)):
+				_toggle_player_auto_stick(kb1_idx)
+				get_viewport().set_input_as_handled()
+				return
 			elif ev_code == KEY_TAB or (ev_code == KEY_R and ev_code != int(kb1.get("skate_up", 0)) and ev_code != int(kb1.get("skate_down", 0)) and ev_code != int(kb1.get("skate_left", 0)) and ev_code != int(kb1.get("skate_right", 0))):
 				_open_rebind_modal(kb1_idx)
 				get_viewport().set_input_as_handled()
@@ -536,6 +566,10 @@ func _input(event: InputEvent) -> void:
 				return
 			elif ev_code == int(kb2.get("skate_up", KEY_UP)) or ev_code == int(kb2.get("skate_down", KEY_DOWN)):
 				_toggle_player_auto_swap(kb2_idx)
+				get_viewport().set_input_as_handled()
+				return
+			elif ev_code == int(kb2.get("shoot", KEY_SLASH)):
+				_toggle_player_auto_stick(kb2_idx)
 				get_viewport().set_input_as_handled()
 				return
 
@@ -561,6 +595,9 @@ func _input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 				JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_Y:
 					_toggle_player_auto_swap(slot_idx)
+					get_viewport().set_input_as_handled()
+				JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER:
+					_toggle_player_auto_stick(slot_idx)
 					get_viewport().set_input_as_handled()
 				JOY_BUTTON_X:
 					_open_rebind_modal(slot_idx)
@@ -624,6 +661,9 @@ func update_ui() -> void:
 		Globals.player_teams.append(0)
 	while Globals.player_auto_swap.size() < Globals.player_devices.size():
 		Globals.player_auto_swap.append(true)
+	while Globals.player_auto_stick.size() < Globals.player_devices.size():
+		var dev_as: int = Globals.player_devices[Globals.player_auto_stick.size()]
+		Globals.player_auto_stick.append(Globals.get_device_auto_stick(dev_as))
 
 	# Update Team Matchup Header
 	var home_team: Dictionary = StatBook.TEAMS[clampi(Globals.home_team_index, 0, StatBook.TEAMS.size() - 1)]
@@ -686,6 +726,7 @@ func update_ui() -> void:
 			var dev: int = Globals.player_devices[i]
 			var is_home: bool = (Globals.player_teams[i] == 0)
 			var auto_on: bool = Globals.player_auto_swap[i]
+			var auto_stick_on: bool = Globals.player_auto_stick[i]
 			var is_custom: bool = Globals.has_custom_bindings(dev)
 			var is_disconnected: bool = (dev >= 0 and not connected_pads.has(dev))
 
@@ -703,7 +744,7 @@ func update_ui() -> void:
 			if is_disconnected:
 				dev_name += " [Off]"
 			(row["device_lbl"] as Label).text = dev_name
-			(row["summary_lbl"] as Label).text = Globals.get_controls_summary_short(dev)
+			(row["summary_lbl"] as Label).text = Globals.get_controls_summary_short(dev, auto_stick_on)
 
 			var home_btn: Button = row["home_btn"]
 			var away_btn: Button = row["away_btn"]
@@ -717,6 +758,28 @@ func update_ui() -> void:
 				away_btn.text = "✓  AWAY"
 				_apply_button_styles(home_btn, SIDE_INACTIVE_BG, SIDE_INACTIVE_HOVER, SIDE_INACTIVE_BORDER, Color(0.65, 0.72, 0.82), 1, 7)
 				_apply_button_styles(away_btn, AWAY_ACTIVE_BG, AWAY_ACTIVE_HOVER, AWAY_ACTIVE_BORDER, Color.WHITE, 2, 7)
+
+			var stick_btn: Button = row["autostick_btn"]
+			if auto_stick_on:
+				stick_btn.text = "Auto-Stick: ON"
+				_apply_button_styles(
+					stick_btn,
+					Color(0.11, 0.27, 0.42, 0.94),
+					Color(0.15, 0.36, 0.56, 0.98),
+					Color(0.38, 0.78, 1.0, 0.95),
+					Color(0.90, 0.98, 1.0),
+					2, 7
+				)
+			else:
+				stick_btn.text = "Auto-Stick: OFF"
+				_apply_button_styles(
+					stick_btn,
+					Color(0.14, 0.16, 0.22, 0.88),
+					Color(0.22, 0.25, 0.33, 0.94),
+					Color(0.38, 0.43, 0.54, 0.85),
+					Color(0.76, 0.80, 0.88),
+					1, 7
+				)
 
 			var auto_btn: Button = row["autoswap_btn"]
 			if auto_on:
@@ -786,9 +849,9 @@ func update_ui() -> void:
 
 	clear_button.disabled = Globals.player_devices.is_empty()
 	if kb1_joined:
-		footer_hint.text = "Keyboard: A/D (or Arrows) Home/Away • W/S Auto-Swap • Tab/R Controls • Backspace Leave  |  Gamepad: Stick/D-Pad • Y Swap • X Controls • B Leave • Start Done"
+		footer_hint.text = "Keyboard: A/D Home/Away • Space Auto-Stick • W/S Auto-Swap • Tab/R Controls • Backspace Leave  |  Gamepad: Stick/D-Pad • A Auto-Stick • Y Swap • X Controls • B Leave"
 	else:
-		footer_hint.text = "Gamepad: Left/Right = Home/Away  •  Y / Up-Down = Auto-Swap  •  X = Controls  •  B = Leave  •  Start = Done  |  Esc = Done"
+		footer_hint.text = "Gamepad: Left/Right = Home/Away  •  A = Auto-Stick  •  Y / Up-Down = Auto-Swap  •  X = Controls  •  B = Leave  •  Start = Done  |  Esc = Done"
 
 
 # ==============================================================================
@@ -1212,6 +1275,7 @@ func _on_clear_pressed() -> void:
 	Globals.player_devices.clear()
 	Globals.player_teams.clear()
 	Globals.player_auto_swap.clear()
+	Globals.player_auto_stick.clear()
 	joy_axis_state.clear()
 	_play_ui_sound("Blip1")
 	update_ui()

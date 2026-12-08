@@ -5,7 +5,7 @@ const PUCK_RADIUS: float = 0.17
 const PUCK_HEIGHT: float = 0.065
 const MAX_PUCK_SPEED: float = 34.0
 
-# Compatibility placeholder: always null in pure manual 3D physics mode!
+# Active possessor when controlled by an Auto-Stick player (null in pure manual 3D physics mode)
 var posessor = null
 var colidable: bool = true
 var initial_position: Vector3 = Vector3(0.0, 0.05, 0.0)
@@ -28,6 +28,13 @@ var ring_mesh: MeshInstance3D = null
 var ring_color: Color = Color(0.18, 0.22, 0.28)
 var _board_sound_cd: float = 0.0
 var _stick_hit_cooldowns: Dictionary = {} # skater_id -> float
+var _auto_control_cooldowns: Dictionary = {} # skater_id -> float
+var _auto_carry_target: Vector3 = Vector3.ZERO
+var _has_auto_carry_target: bool = false
+var _posessor_exception_body: PhysicsBody3D = null
+var intended_pass_receiver: Skater = null
+var intended_pass_ghost = null
+var intended_pass_timer: float = 0.0
 var _col_node: CollisionShape3D = null
 var _pending_stick_sep: Vector2 = Vector2.ZERO
 var _has_pending_stick_vel: bool = false
@@ -142,7 +149,11 @@ func home(target_pos: Vector3 = Vector3(INF, INF, INF)) -> void:
 	else:
 		reset_position = initial_position
 	needs_reset = true
-	posessor = null
+	release_posessor(0.0)
+	_auto_control_cooldowns.clear()
+	intended_pass_receiver = null
+	intended_pass_ghost = null
+	intended_pass_timer = 0.0
 	last_touch_skater = null
 	last_touch_time = -10.0
 	freeze = false
@@ -183,6 +194,73 @@ func mark_swept_by_skater(skater_id: int, cd: float = 0.055) -> void:
 	_stick_hit_cooldowns[skater_id] = cd
 
 
+func can_auto_control_by_skater(skater_id: int) -> bool:
+	return not _auto_control_cooldowns.has(skater_id)
+
+
+func set_auto_control_cooldown(skater_id: int, duration: float) -> void:
+	if duration <= 0.0:
+		return
+	_auto_control_cooldowns[skater_id] = maxf(float(_auto_control_cooldowns.get(skater_id, 0.0)), duration)
+
+
+func assign_auto_posessor(skater: Skater) -> void:
+	if skater == null or not is_instance_valid(skater):
+		return
+	if posessor == skater:
+		return
+	if skater.puck != null and is_instance_valid(skater.puck) and skater.puck != self:
+		skater.puck.release_posessor(0.0)
+	release_posessor(0.0)
+	posessor = skater
+	skater.puck = self
+	intended_pass_receiver = null
+	intended_pass_ghost = null
+	intended_pass_timer = 0.0
+	if skater is PhysicsBody3D:
+		add_collision_exception_with(skater)
+		_posessor_exception_body = skater
+	sleeping = false
+	register_touch(skater, 0.0)
+
+
+func release_posessor(cooldown_for_prev: float = 0.0) -> void:
+	if posessor != null:
+		if is_instance_valid(posessor):
+			if "puck" in posessor and posessor.puck == self:
+				posessor.puck = null
+			if cooldown_for_prev > 0.0:
+				set_auto_control_cooldown(posessor.get_instance_id(), cooldown_for_prev)
+	if _posessor_exception_body != null and is_instance_valid(_posessor_exception_body):
+		remove_collision_exception_with(_posessor_exception_body)
+	_posessor_exception_body = null
+	posessor = null
+	_has_auto_carry_target = false
+
+
+func set_auto_carry_target(world_pos: Vector3) -> void:
+	_auto_carry_target = world_pos
+	_has_auto_carry_target = true
+
+
+func set_intended_pass(receiver: Skater, passer: Skater) -> void:
+	intended_pass_receiver = receiver
+	intended_pass_ghost = passer.ghost if (passer != null and is_instance_valid(passer)) else null
+	intended_pass_timer = 1.6 if receiver != null else 0.0
+
+
+func launch_auto_shot(shooter: Skater, velocity: Vector3, is_pass: bool = false) -> void:
+	if shooter == null or not is_instance_valid(shooter):
+		return
+	var sid: int = shooter.get_instance_id()
+	release_posessor(0.30)
+	mark_swept_by_skater(sid, 0.22)
+	var spin_y: float = randf_range(-4.5, 4.5) if not is_pass else 0.0
+	apply_stick_contact(Vector2.ZERO, velocity, true, Vector3(0.0, spin_y, 0.0))
+	shot_on_goal_counted = false
+	register_touch(shooter, velocity.length() if not is_pass else 0.0)
+
+
 func _build_skater_info(skater: Skater) -> Dictionary:
 	var current_name: String = "Home AI" if skater.home_team else "Away AI"
 	var p_index: int = -1
@@ -215,6 +293,10 @@ func register_touch(skater: Skater, impact_speed: float = 0.0) -> void:
 
 	last_touch_skater = skater
 	last_touch_time = float(Globals.ticks) / 60.0
+	if intended_pass_receiver != null and skater != intended_pass_receiver:
+		intended_pass_receiver = null
+		intended_pass_ghost = null
+		intended_pass_timer = 0.0
 	var current_info: Dictionary = _build_skater_info(skater)
 	var current_name: String = str(current_info["player_label"])
 
@@ -250,6 +332,55 @@ func register_touch(skater: Skater, impact_speed: float = 0.0) -> void:
 			Globals.faceoff_won_stats[cname] += 1
 			Globals.manager.anim_manager.set_phase(AnimationManager.Phase.PLAYING)
 
+	# Auto-swap for Auto-Stick players when an AI teammate touches the puck in live play
+	if skater.ghost == null and posessor == null and not skater.is_out_of_play() and skater.anim_state == "":
+		_try_auto_swap_to_teammate(skater)
+
+
+func _try_auto_swap_to_teammate(target_skater: Skater, preferred_player = null) -> bool:
+	if Globals.manager == null or target_skater == null or not is_instance_valid(target_skater):
+		return false
+	if target_skater.ghost != null or target_skater.is_out_of_play():
+		return false
+	if Globals.manager.anim_manager != null:
+		var ph: int = Globals.manager.anim_manager.current_phase
+		if ph != AnimationManager.Phase.PLAYING:
+			return false
+	var chosen_player = null
+	var min_dist: float = INF
+	for p in Globals.manager.get_active_players():
+		if p.player_index < 0 or p.skater == null or not is_instance_valid(p.skater):
+			continue
+		if not p.has_method("is_auto_stick_enabled") or not p.is_auto_stick_enabled():
+			continue
+		if p.player_index < Globals.player_auto_swap.size() and not Globals.player_auto_swap[p.player_index]:
+			continue
+		if p.skater.home_team != target_skater.home_team:
+			continue
+		if p.skater is Skater and p.skater.puck != null:
+			continue
+		if preferred_player != null and p == preferred_player:
+			chosen_player = p
+			break
+		var d: float = p.skater.global_position.distance_squared_to(target_skater.global_position)
+		if d < min_dist:
+			min_dist = d
+			chosen_player = p
+	if chosen_player != null:
+		var old_skater = chosen_player.skater
+		if old_skater != null and is_instance_valid(old_skater):
+			if old_skater.has_method("release_grab"):
+				old_skater.release_grab()
+			if "sprinting" in old_skater:
+				old_skater.sprinting = false
+			if "charging" in old_skater:
+				old_skater.charging = false
+			old_skater.ghost = null
+		target_skater.ghost = chosen_player
+		chosen_player.skater = target_skater
+		return true
+	return false
+
 
 func _physics_process(delta: float) -> void:
 	if _board_sound_cd > 0.0:
@@ -263,6 +394,27 @@ func _physics_process(delta: float) -> void:
 	for sid in expired:
 		_stick_hit_cooldowns.erase(sid)
 
+	var expired_auto: Array = []
+	for sid in _auto_control_cooldowns:
+		_auto_control_cooldowns[sid] = float(_auto_control_cooldowns[sid]) - delta
+		if float(_auto_control_cooldowns[sid]) <= 0.0:
+			expired_auto.append(sid)
+	for sid in expired_auto:
+		_auto_control_cooldowns.erase(sid)
+
+	if intended_pass_timer > 0.0:
+		intended_pass_timer = maxf(0.0, intended_pass_timer - delta)
+		if intended_pass_timer <= 0.0:
+			intended_pass_receiver = null
+			intended_pass_ghost = null
+
+	if posessor != null:
+		var still_valid: bool = is_instance_valid(posessor) and not freeze and visible and colidable \
+			and not posessor.is_out_of_play() and posessor.anim_state == "" \
+			and posessor.knocked_over <= Globals.ticks and posessor.ghost != null
+		if not still_valid:
+			release_posessor(0.0)
+
 	if _col_node:
 		var should_disable: bool = freeze or not colidable
 		if _col_node.disabled != should_disable:
@@ -271,6 +423,23 @@ func _physics_process(delta: float) -> void:
 	var is_replay: bool = Globals.manager != null and Globals.manager.is_replay
 
 	if not is_replay and not freeze:
+		# Smooth Auto-Stick pass reception & Auto-Swap when pass reaches intended teammate
+		if posessor == null and intended_pass_receiver != null and is_instance_valid(intended_pass_receiver) and visible and colidable:
+			var rcv: Skater = intended_pass_receiver
+			if not rcv.is_out_of_play() and rcv.anim_state == "" and rcv.knocked_over <= Globals.ticks and global_position.y <= 0.48:
+				var d_xz: float = Vector2(global_position.x - rcv.global_position.x, global_position.z - rcv.global_position.z).length()
+				if d_xz <= 1.75 and can_auto_control_by_skater(rcv.get_instance_id()):
+					var swapped: bool = false
+					if rcv.ghost == null:
+						swapped = _try_auto_swap_to_teammate(rcv, intended_pass_ghost)
+					if rcv.ghost != null and rcv.ghost.has_method("is_auto_stick_enabled") and rcv.ghost.is_auto_stick_enabled() and rcv.puck == null:
+						assign_auto_posessor(rcv)
+						if linear_velocity.length() > 3.0:
+							Globals.play_sound_at("HitSlow", global_position, true)
+					elif swapped:
+						intended_pass_receiver = null
+						intended_pass_ghost = null
+						intended_pass_timer = 0.0
 		# Out of arena safety net
 		if absf(global_position.x) > Globals.RINK_HALF_LENGTH + 3.5 \
 				or absf(global_position.z) > Globals.RINK_HALF_WIDTH + 3.5 \
@@ -287,6 +456,8 @@ func _physics_process(delta: float) -> void:
 		# Check direct physical contacts with skaters (skate/shin blocks)
 		for body in get_colliding_bodies():
 			if body is Skater and not body.is_out_of_play():
+				if posessor != null and body == posessor:
+					continue
 				register_touch(body, linear_velocity.length() * 0.5)
 
 	# Update ground shadow disc
@@ -336,13 +507,36 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.angular_velocity = _pending_stick_ang_vel
 		_has_pending_stick_ang_vel = false
 
+	# Automated stickhandling carry steering when held by an Auto-Stick player
+	if posessor != null and is_instance_valid(posessor) and _has_auto_carry_target:
+		var p_pos: Vector3 = state.transform.origin
+		var sk_pos: Vector3 = posessor.global_position
+		var dist_from_skater: float = Vector2(p_pos.x - sk_pos.x, p_pos.z - sk_pos.z).length()
+		if dist_from_skater > 2.65:
+			call_deferred("release_posessor", 0.30)
+		else:
+			var sk_vel: Vector3 = posessor.linear_velocity
+			var err_xz := Vector2(_auto_carry_target.x - p_pos.x, _auto_carry_target.z - p_pos.z)
+			var corr_xz: Vector2 = err_xz * 26.0
+			var corr_len: float = corr_xz.length()
+			if corr_len > 14.0:
+				corr_xz = corr_xz * (14.0 / corr_len)
+			var target_y: float = PUCK_HEIGHT * 0.5 + 0.008
+			var vy: float = clampf((target_y - p_pos.y) * 18.0, -4.0, 4.0)
+			state.linear_velocity = Vector3(sk_vel.x + corr_xz.x, vy, sk_vel.z + corr_xz.y)
+			if state.transform.basis.y.y < 0.98:
+				var t_flat: Transform3D = state.transform
+				t_flat.basis = Basis.IDENTITY
+				state.transform = t_flat
+			state.angular_velocity = Vector3(0.0, state.angular_velocity.y * 0.85, 0.0)
+
 	# Clamp maximum physical speed so physics stays stable
 	var spd: float = state.linear_velocity.length()
 	if spd > MAX_PUCK_SPEED:
 		state.linear_velocity = state.linear_velocity * (MAX_PUCK_SPEED / spd)
 
-	# Extra gentle sliding friction when flat on the ice
-	if state.transform.origin.y < 0.12 and absf(state.linear_velocity.y) < 0.25:
+	# Extra gentle sliding friction when flat on the ice (skipped while carried on stick)
+	if posessor == null and state.transform.origin.y < 0.12 and absf(state.linear_velocity.y) < 0.25:
 		var horiz := Vector2(state.linear_velocity.x, state.linear_velocity.z)
 		var hspd: float = horiz.length()
 		if hspd > 0.001:

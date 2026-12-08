@@ -18,14 +18,14 @@ var stick: Stick3D = null
 
 var counter: int = 0
 var rammed: bool = false
-var charging: bool = false # unused for auto-shoot, kept for compatibility
+var charging: bool = false
 var sprinting: bool = false
 var knocked_over: int = 0
 var was_knocked_over: bool = false
 var checking: int = 0
 var holding: int = 0
 var swapping: int = 0
-var puck: Puck = null # always null in pure manual physics mode
+var puck: Puck = null # non-null while controlled by an Auto-Stick player
 
 var last_move: Vector3 = Vector3.RIGHT
 var facing_dir: Vector3 = Vector3.RIGHT
@@ -195,6 +195,89 @@ func request_pass_to(teammate: Skater) -> void:
 	pass_call_timer = 1.6
 
 
+func drop_puck(cooldown: float = 0.40) -> void:
+	if puck != null and is_instance_valid(puck):
+		if puck.posessor == self:
+			puck.release_posessor(cooldown)
+	puck = null
+	charging = false
+
+
+func shoot_auto(dir: Vector3, power: float, inaccuracy_modifier: float = 1.0) -> void:
+	if knocked_over > Globals.ticks or checking > Globals.ticks or is_in_penalty():
+		return
+	if puck == null or not is_instance_valid(puck) or puck.posessor != self:
+		return
+	var shot_dir_xz := Vector3(dir.x, 0.0, dir.z)
+	if shot_dir_xz.length_squared() < 0.001:
+		shot_dir_xz = Vector3(facing_dir.x, 0.0, facing_dir.z)
+	if shot_dir_xz.length_squared() < 0.001:
+		shot_dir_xz = Vector3(1.0 if home_team else -1.0, 0.0, 0.0)
+	shot_dir_xz = shot_dir_xz.normalized()
+
+	var spread: float = 0.0
+	if statbook != null:
+		spread = inaccuracy_modifier * statbook.shot_variance * 0.55 * randf_range(-1.0, 1.0)
+	shot_dir_xz = shot_dir_xz.rotated(Vector3.UP, spread).normalized()
+
+	var power_clamped: float = clampf(power, 0.0, 1.0)
+	var snap_p: float = statbook.snap_power if statbook != null else 0.3
+	var shot_p: float = statbook.shot_power if statbook != null else 1.0
+	var speed_factor: float = (snap_p + (1.0 - snap_p) * power_clamped) * shot_p
+	var base_speed: float = clampf(17.5 * speed_factor, 5.5, 22.0)
+	var fwd_carry: float = maxf(0.0, Vector3(linear_velocity.x, 0.0, linear_velocity.z).dot(shot_dir_xz)) * 0.18
+	var out_speed: float = clampf(base_speed + fwd_carry, 5.5, 23.5)
+
+	var vy: float = 0.25
+	if power_clamped >= 0.33:
+		vy = lerpf(0.55, 2.75, (power_clamped - 0.33) / 0.67)
+	else:
+		vy = lerpf(0.12, 0.45, power_clamped / 0.33)
+
+	var puck_pos: Vector3 = puck.global_position
+	var shot_vel := Vector3(shot_dir_xz.x * out_speed, vy, shot_dir_xz.z * out_speed)
+	puck.launch_auto_shot(self, shot_vel, false)
+	charging = false
+
+	if power_clamped < 0.33:
+		Globals.play_sound_at("HitSlow", puck_pos, true)
+	elif power_clamped < 0.90:
+		Globals.play_sound_at("HitMedium", puck_pos, true)
+	else:
+		Globals.play_sound_at("HitFast", puck_pos, true)
+
+	if Globals.manager != null:
+		Globals.manager.spawn_ice_spray(puck_pos + Vector3(0.0, 0.06, 0.0), shot_dir_xz, int(lerpf(6.0, 16.0, power_clamped)), lerpf(2.2, 4.6, power_clamped))
+		if ghost != null and Globals.manager.has_method("add_camera_shake"):
+			Globals.manager.add_camera_shake(lerpf(0.05, 0.22, power_clamped))
+
+
+func pass_auto(dir: Vector3, power: float = 0.5, receiver: Skater = null) -> void:
+	if knocked_over > Globals.ticks or checking > Globals.ticks or is_in_penalty():
+		return
+	if puck == null or not is_instance_valid(puck) or puck.posessor != self:
+		return
+	var pass_dir_xz := Vector3(dir.x, 0.0, dir.z)
+	if pass_dir_xz.length_squared() < 0.001:
+		pass_dir_xz = Vector3(facing_dir.x, 0.0, facing_dir.z)
+	if pass_dir_xz.length_squared() < 0.001:
+		pass_dir_xz = Vector3(1.0 if home_team else -1.0, 0.0, 0.0)
+	pass_dir_xz = pass_dir_xz.normalized()
+
+	var snap_p: float = statbook.snap_power if statbook != null else 0.3
+	var shot_p: float = statbook.shot_power if statbook != null else 1.0
+	var pass_speed: float = clampf(15.5 * (snap_p + (1.0 - snap_p) * clampf(power, 0.0, 1.0)) * shot_p, 9.5, 16.0)
+
+	var puck_pos: Vector3 = puck.global_position
+	var shot_puck: Puck = puck
+	shot_puck.launch_auto_shot(self, Vector3(pass_dir_xz.x * pass_speed, 0.08, pass_dir_xz.z * pass_speed), true)
+	shot_puck.set_intended_pass(receiver, self)
+	charging = false
+	Globals.play_sound_at("HitSlow", puck_pos, true)
+	if Globals.manager != null:
+		Globals.manager.spawn_ice_spray(puck_pos + Vector3(0.0, 0.06, 0.0), pass_dir_xz, 6, 2.2)
+
+
 func set_ot_benched(benched: bool) -> void:
 	ot_benched = benched
 	visible = not benched
@@ -206,6 +289,7 @@ func set_ot_benched(benched: bool) -> void:
 	set_deferred("freeze", benched)
 	if benched:
 		release_grab()
+		drop_puck(0.0)
 		sprinting = false
 		linear_velocity = Vector3.ZERO
 	else:
@@ -274,7 +358,7 @@ func toggle_skater_variant() -> void:
 
 func home() -> void:
 	needs_reset = true
-	puck = null
+	drop_puck(0.0)
 	if statbook:
 		health = statbook.max_health
 	penalty_time = 0.0
@@ -310,6 +394,7 @@ func penalty(duration: float, major: bool = false) -> void:
 	checking = 0
 	sprinting = false
 	holding = 0
+	drop_puck(0.0)
 	release_grab()
 
 
@@ -403,6 +488,7 @@ func do_check() -> void:
 					t.take_damage(dmg)
 				if t is Skater:
 					t.release_grab()
+					t.drop_puck(0.45)
 
 				if not Globals.hit_stats.has(current_name):
 					Globals.hit_stats[current_name] = 0
@@ -472,6 +558,7 @@ func take_damage(damage: float, color: Color = Color(1.0, 0.25, 0.25)) -> void:
 		was_knocked_over = true
 		checking = 0
 		sprinting = false
+		drop_puck(0.45)
 		release_grab()
 
 
@@ -513,6 +600,14 @@ func _physics_process(delta: float) -> void:
 			stick.set_stick_active(false)
 		return
 
+	if puck != null and (not is_instance_valid(puck) or puck.posessor != self):
+		puck = null
+	if rammed:
+		rammed = false
+		drop_puck(0.45)
+	if puck != null and (anim_state != "" or ghost == null):
+		drop_puck(0.0)
+
 	if pass_call_timer > 0.0:
 		pass_call_timer = maxf(0.0, pass_call_timer - delta)
 		if pass_call_timer <= 0.0:
@@ -534,7 +629,7 @@ func _physics_process(delta: float) -> void:
 		was_knocked_over = false
 		health = randf_range(0.05, 0.25) * statbook.max_health
 
-	var is_actively_sprinting: bool = sprinting and health > 1.0 and knocked_over <= Globals.ticks and checking <= Globals.ticks and anim_state == ""
+	var is_actively_sprinting: bool = sprinting and health > 1.0 and knocked_over <= Globals.ticks and checking <= Globals.ticks and not charging and anim_state == ""
 	if is_actively_sprinting:
 		health = maxf(1.0, health - delta * 15.0 * statbook.weight * statbook.weight)
 	elif not sprinting and knocked_over <= Globals.ticks and health < statbook.max_health:

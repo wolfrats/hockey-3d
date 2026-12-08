@@ -436,6 +436,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var collider = state.get_contact_collider_object(i)
 		if collider is Puck:
 			var p: Puck = collider as Puck
+			if p.posessor != null:
+				p.call_deferred("release_posessor", 0.40)
 			block_timer = 0.45
 			# Kick rebound outward & slightly toward corners like real goalie pads!
 			var out_x: float = 1.0 if home_team else -1.0

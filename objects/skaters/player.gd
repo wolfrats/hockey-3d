@@ -16,16 +16,37 @@ var stick_loft: float = 0.0
 var stick_lift: float = 0.0
 var _stick_initialized: bool = false
 
-# 3D on-ice player ring & stamina bar
+# Auto-Stick control mode state (matches ../hockey aiming & charging)
+var power: float = 0.0
+var shot_dir: Vector3 = Vector3.RIGHT
+var auto_dribble_phase: float = 0.0
+var auto_swing_timer: float = 0.0
+var auto_swing_follow_angle: float = 0.0
+var auto_swing_loft: float = 0.0
+var auto_faceoff_swing_timer: float = 0.0
+var auto_faceoff_cooldown: float = 0.0
+
+# 3D on-ice player ring, stamina bar & Auto-Stick aiming arrow
 var ring_mesh: MeshInstance3D = null
 var ring_mat: StandardMaterial3D = null
 var stamina_bar_bg: MeshInstance3D = null
 var stamina_bar_fill: MeshInstance3D = null
 var stamina_fill_mat: StandardMaterial3D = null
+var aim_arrow_root: Node3D = null
+var aim_shaft_bg: MeshInstance3D = null
+var aim_shaft_fill: MeshInstance3D = null
+var aim_head_bg: MeshInstance3D = null
+var aim_head_fill: MeshInstance3D = null
+var aim_arrow_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
 	_build_indicator_3d()
+	_build_aim_arrow_3d()
+
+
+func is_auto_stick_enabled() -> bool:
+	return Globals.is_player_auto_stick(player_index, device_id)
 
 
 func _build_indicator_3d() -> void:
@@ -72,6 +93,108 @@ func _build_indicator_3d() -> void:
 	stamina_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	stamina_bar_fill.material_override = stamina_fill_mat
 	add_child(stamina_bar_fill)
+
+
+func _make_triangle_arrow_mesh(tip_x: float, back_x: float, half_w: float) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(tip_x, 0.0, 0.0),
+		Vector3(back_x, 0.0, half_w),
+		Vector3(back_x, 0.0, -half_w),
+	])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3.UP,
+		Vector3.UP,
+		Vector3.UP,
+	])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _build_aim_arrow_3d() -> void:
+	aim_arrow_root = Node3D.new()
+	aim_arrow_root.name = "AimArrow3D"
+	aim_arrow_root.position = Vector3(0.0, 0.04, 0.0)
+	aim_arrow_root.visible = false
+	add_child(aim_arrow_root)
+
+	var bg_mat := StandardMaterial3D.new()
+	bg_mat.albedo_color = Color(0.04, 0.06, 0.10, 0.85)
+	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bg_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	aim_arrow_mat = StandardMaterial3D.new()
+	aim_arrow_mat.albedo_color = Color(0.20, 0.85, 0.25, 0.94)
+	aim_arrow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	aim_arrow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	aim_arrow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	aim_shaft_bg = MeshInstance3D.new()
+	aim_shaft_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sbg_m := BoxMesh.new()
+	sbg_m.size = Vector3(1.0, 0.008, 0.34)
+	aim_shaft_bg.mesh = sbg_m
+	aim_shaft_bg.material_override = bg_mat
+	aim_arrow_root.add_child(aim_shaft_bg)
+
+	aim_shaft_fill = MeshInstance3D.new()
+	aim_shaft_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sfl_m := BoxMesh.new()
+	sfl_m.size = Vector3(1.0, 0.012, 0.22)
+	aim_shaft_fill.mesh = sfl_m
+	aim_shaft_fill.material_override = aim_arrow_mat
+	aim_arrow_root.add_child(aim_shaft_fill)
+
+	aim_head_bg = MeshInstance3D.new()
+	aim_head_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	aim_head_bg.mesh = _make_triangle_arrow_mesh(0.70, -0.06, 0.44)
+	aim_head_bg.material_override = bg_mat
+	aim_arrow_root.add_child(aim_head_bg)
+
+	aim_head_fill = MeshInstance3D.new()
+	aim_head_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	aim_head_fill.mesh = _make_triangle_arrow_mesh(0.58, 0.0, 0.34)
+	aim_head_fill.material_override = aim_arrow_mat
+	aim_arrow_root.add_child(aim_head_fill)
+
+
+func _hide_aim_arrow() -> void:
+	if aim_arrow_root != null:
+		aim_arrow_root.visible = false
+
+
+func _update_aim_arrow_3d(dir: Vector3, charge_power: float) -> void:
+	if aim_arrow_root == null:
+		return
+	var dir_xz := Vector3(dir.x, 0.0, dir.z)
+	if dir_xz.length_squared() < 0.0001:
+		dir_xz = Vector3.RIGHT
+	else:
+		dir_xz = dir_xz.normalized()
+
+	var p_clamped: float = clampf(charge_power, 0.0, 1.0)
+	aim_arrow_root.visible = true
+	aim_arrow_root.rotation.y = atan2(-dir_xz.z, dir_xz.x)
+
+	var start_x: float = 0.70
+	var shaft_len: float = 0.55 + p_clamped * 2.85
+	aim_shaft_bg.scale = Vector3(shaft_len + 0.08, 1.0, 1.0)
+	aim_shaft_bg.position = Vector3(start_x + shaft_len * 0.5 - 0.02, 0.002, 0.0)
+	aim_shaft_fill.scale = Vector3(shaft_len, 1.0, 1.0)
+	aim_shaft_fill.position = Vector3(start_x + shaft_len * 0.5, 0.010, 0.0)
+	aim_head_bg.position = Vector3(start_x + shaft_len, 0.002, 0.0)
+	aim_head_fill.position = Vector3(start_x + shaft_len, 0.012, 0.0)
+
+	if aim_arrow_mat != null:
+		if p_clamped < 0.33:
+			aim_arrow_mat.albedo_color = Color(0.18, 0.86, 0.24, 0.94)
+		elif p_clamped < 0.66:
+			aim_arrow_mat.albedo_color = Color(0.96, 0.88, 0.16, 0.94)
+		else:
+			aim_arrow_mat.albedo_color = Color(0.95, 0.20, 0.18, 0.96)
 
 
 func set_color(c: Color) -> void:
@@ -258,8 +381,36 @@ func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> v
 	cur_skater.set_stick_control(stick_world_angle, stick_reach, stick_loft, stick_lift)
 
 
-func handle_faceoff_stick(_delta: float, cur_skater: Skater, _puck_node: Puck) -> void:
+func handle_faceoff_stick(delta: float, cur_skater: Skater, puck_node: Puck) -> void:
 	self.skater = cur_skater
+	_hide_aim_arrow()
+	power = 0.0
+	cur_skater.charging = false
+	if is_auto_stick_enabled():
+		if cur_skater.stick:
+			cur_skater.stick.suppress_aim_reticle = true
+		var to_p: Vector3 = puck_node.global_position - cur_skater.global_position
+		to_p.y = 0.0
+		var p_ang: float = atan2(to_p.z, to_p.x) if to_p.length_squared() > 0.001 else (0.0 if cur_skater.home_team else PI)
+		var draw_side: float = 1.0 if cur_skater.home_team else -1.0
+		if auto_faceoff_cooldown > 0.0:
+			auto_faceoff_cooldown = maxf(0.0, auto_faceoff_cooldown - delta)
+		if auto_faceoff_swing_timer > 0.0:
+			auto_faceoff_swing_timer = maxf(0.0, auto_faceoff_swing_timer - delta)
+		var pressed_draw: bool = is_action_just_pressed_custom("pass") or is_action_just_pressed_custom("shoot") or is_action_just_pressed_custom("check")
+		if pressed_draw:
+			if puck_node.freeze:
+				auto_faceoff_cooldown = 0.65
+			elif auto_faceoff_cooldown <= 0.0:
+				auto_faceoff_swing_timer = 0.26
+		if auto_faceoff_swing_timer > 0.0:
+			cur_skater.set_stick_control(wrapf(p_ang - 1.15 * draw_side, -PI, PI), 1.55, 0.0, 0.0)
+		else:
+			cur_skater.set_stick_control(wrapf(p_ang + 0.55 * draw_side, -PI, PI), 1.35, 0.0, 0.0)
+		return
+
+	if cur_skater.stick:
+		cur_skater.stick.suppress_aim_reticle = false
 	var cam_axes: Dictionary = _get_camera_basis_xz()
 	_update_stick_aim_from_input(cur_skater, cam_axes)
 
@@ -287,9 +438,15 @@ func _physics_process(_delta: float) -> void:
 
 	if hide_indicator or skater == null or not is_instance_valid(skater):
 		visible = false
+		_hide_aim_arrow()
 	else:
 		visible = true
 		global_position = Vector3(skater.global_position.x, 0.0, skater.global_position.z)
+		if not is_auto_stick_enabled() or not (skater is Skater) or not skater.charging or skater.anim_state != "" or skater.knocked_over > Globals.ticks or (Globals.manager != null and Globals.manager.is_replay):
+			_hide_aim_arrow()
+			if skater is Skater and (skater.anim_state != "" or skater.knocked_over > Globals.ticks):
+				power = 0.0
+				skater.charging = false
 		if stamina_bar_fill != null and "health" in skater and "statbook" in skater and skater.statbook and skater.statbook.max_health > 0.0:
 			var ratio: float = clampf(skater.health / skater.statbook.max_health, 0.0, 1.0)
 			stamina_bar_fill.scale.x = maxf(0.01, ratio)
@@ -321,17 +478,269 @@ func _physics_process(_delta: float) -> void:
 			if ("ghost" in newskater) and newskater.ghost == null:
 				if skater.has_method("release_grab"):
 					skater.release_grab()
+				if skater is Skater:
+					skater.drop_puck(0.0)
+					skater.charging = false
 				if "sprinting" in skater:
 					skater.sprinting = false
+				power = 0.0
+				_hide_aim_arrow()
 				skater.ghost = null
 				newskater.ghost = self
 				skater = newskater
 				return
 
 
-func handle(_delta: float, cur_skater) -> void:
+func _can_auto_acquire_puck(cur_skater: Skater, p: Puck) -> bool:
+	if not is_auto_stick_enabled():
+		return false
+	if cur_skater == null or not is_instance_valid(cur_skater):
+		return false
+	if cur_skater.puck != null:
+		return false
+	if cur_skater.anim_state != "" or cur_skater.is_out_of_play():
+		return false
+	if cur_skater.knocked_over > Globals.ticks or cur_skater.checking > Globals.ticks:
+		return false
+	if Globals.manager != null and not Globals.manager.is_practice and Globals.manager.anim_manager != null:
+		var ph: int = Globals.manager.anim_manager.current_phase
+		if ph != AnimationManager.Phase.PLAYING and ph != AnimationManager.Phase.SHOOTOUT_ACTIVE:
+			return false
+	if p == null or not is_instance_valid(p) or not p.visible or p.freeze or not p.colidable:
+		return false
+	if p.posessor != null:
+		return false
+	if p.global_position.y > 0.48:
+		return false
+	if not p.can_auto_control_by_skater(cur_skater.get_instance_id()):
+		return false
+	var p_spd: float = p.linear_velocity.length()
+	var is_teammate_pass: bool = (p.last_touch_skater != null and is_instance_valid(p.last_touch_skater) and p.last_touch_skater.home_team == cur_skater.home_team)
+	if p_spd > 18.0 and not is_teammate_pass:
+		return false
+	return true
+
+
+func try_acquire_puck_from_stick(cur_skater: Skater, p: Puck) -> bool:
+	if not _can_auto_acquire_puck(cur_skater, p):
+		return false
+	var prev_spd: float = p.linear_velocity.length()
+	p.assign_auto_posessor(cur_skater)
+	if prev_spd > 3.0:
+		Globals.play_sound_at("HitSlow", p.global_position, true)
+	return true
+
+
+func _get_best_pass_target(cur_skater: Skater, input_dir: Vector3) -> Skater:
+	var best_teammate: Skater = null
+	var min_angle: float = INF
+	var aim_xz := Vector2(input_dir.x, input_dir.z)
+	if aim_xz.length_squared() < 0.01:
+		aim_xz = Vector2(cur_skater.facing_dir.x, cur_skater.facing_dir.z)
+	if aim_xz.length_squared() < 0.01:
+		aim_xz = Vector2(1.0 if cur_skater.home_team else -1.0, 0.0)
+	aim_xz = aim_xz.normalized()
+
+	for node in get_tree().get_nodes_in_group("skaters"):
+		if node is Skater and node.home_team == cur_skater.home_team and node != cur_skater and not node.is_out_of_play():
+			var to_node := Vector2(node.global_position.x - cur_skater.global_position.x, node.global_position.z - cur_skater.global_position.z)
+			if to_node.length_squared() < 0.01:
+				continue
+			var ang: float = absf(aim_xz.angle_to(to_node.normalized()))
+			if ang < min_angle:
+				min_angle = ang
+				best_teammate = node
+	return best_teammate
+
+
+func _get_pass_direction(shooter: Skater, teammate: Skater) -> Vector3:
+	const PASS_POWER: float = 0.5
+	var snap_p: float = shooter.statbook.snap_power if shooter.statbook != null else 0.3
+	var shot_p: float = shooter.statbook.shot_power if shooter.statbook != null else 1.0
+	var pass_speed: float = clampf(15.5 * (snap_p + (1.0 - snap_p) * PASS_POWER) * shot_p, 9.5, 16.0)
+	var origin: Vector3 = shooter.puck.global_position if (shooter.puck != null and is_instance_valid(shooter.puck)) else shooter.global_position
+	var to_target := Vector3(teammate.global_position.x - origin.x, 0.0, teammate.global_position.z - origin.z)
+	var dist: float = to_target.length()
+	if dist < 0.01:
+		return shooter.facing_dir
+	var flight_time: float = clampf(dist / maxf(pass_speed, 1.0), 0.0, 0.85)
+	var mate_vel := Vector3(teammate.linear_velocity.x, 0.0, teammate.linear_velocity.z)
+	var predicted: Vector3 = to_target + mate_vel * (flight_time * 0.65)
+	return predicted.normalized() if predicted.length_squared() > 0.01 else to_target.normalized()
+
+
+func _trigger_auto_swing(cur_skater: Skater, target_dir: Vector3, loft: float) -> void:
+	var dir_xz := Vector3(target_dir.x, 0.0, target_dir.z)
+	if dir_xz.length_squared() < 0.001:
+		dir_xz = Vector3(cur_skater.facing_dir.x, 0.0, cur_skater.facing_dir.z)
+	var base_ang: float = atan2(dir_xz.z, dir_xz.x)
+	auto_swing_follow_angle = wrapf(base_ang + 0.65, -PI, PI)
+	auto_swing_loft = clampf(loft, 0.0, 1.0)
+	auto_swing_timer = 0.22
+
+
+func _call_ai_teammate_for_pass(cur_skater: Skater) -> void:
+	var active_pucks: Array[Puck] = []
+	for pnode in get_tree().get_nodes_in_group("pucks"):
+		if pnode is Puck and pnode.visible and not pnode.freeze:
+			active_pucks.append(pnode as Puck)
+	if active_pucks.is_empty():
+		return
+	var best_mate: Skater = null
+	var best_d: float = 3.2
+	for node in get_tree().get_nodes_in_group("skaters"):
+		if node is Skater and node != cur_skater and node.home_team == cur_skater.home_team and node.ghost == null and not node.is_out_of_play():
+			for p_item in active_pucks:
+				var d: float = node.global_position.distance_to(p_item.global_position)
+				if d < best_d:
+					best_d = d
+					best_mate = node
+	if best_mate != null:
+		best_mate.request_pass_to(cur_skater)
+
+
+func _handle_auto_stick(delta: float, cur_skater: Skater, world_move: Vector3) -> void:
+	if cur_skater.stick:
+		cur_skater.stick.suppress_aim_reticle = true
+	auto_faceoff_cooldown = 0.0
+	auto_faceoff_swing_timer = 0.0
+
+	if cur_skater.puck != null and (not is_instance_valid(cur_skater.puck) or cur_skater.puck.posessor != cur_skater):
+		cur_skater.puck = null
+
+	# Gain control of nearby loose puck automatically
+	if cur_skater.puck == null:
+		var closest_p: Puck = null
+		var best_dist: float = INF
+		var sk_xz := Vector2(cur_skater.global_position.x, cur_skater.global_position.z)
+		var blade_pos: Vector3 = cur_skater.stick.get_blade_world_position() if cur_skater.stick else cur_skater.global_position
+		var blade_xz := Vector2(blade_pos.x, blade_pos.z)
+		for node in get_tree().get_nodes_in_group("pucks"):
+			if not (node is Puck):
+				continue
+			var p_item: Puck = node as Puck
+			if not _can_auto_acquire_puck(cur_skater, p_item):
+				continue
+			var p_xz := Vector2(p_item.global_position.x, p_item.global_position.z)
+			var d_sk: float = sk_xz.distance_to(p_xz)
+			var d_bl: float = blade_xz.distance_to(p_xz)
+			if (d_sk <= 1.65 or d_bl <= 0.72) and d_sk < best_dist:
+				best_dist = d_sk
+				closest_p = p_item
+		if closest_p != null:
+			try_acquire_puck_from_stick(cur_skater, closest_p)
+
+	# Pass button: pass to aimed teammate when holding puck, or call for pass when off-puck
+	if is_action_just_pressed_custom("pass"):
+		if cur_skater.puck != null:
+			power = 0.0
+			cur_skater.charging = false
+			_hide_aim_arrow()
+			var teammate: Skater = _get_best_pass_target(cur_skater, world_move)
+			var pass_dir: Vector3
+			if teammate != null:
+				pass_dir = _get_pass_direction(cur_skater, teammate)
+			elif world_move.length_squared() > 0.01:
+				pass_dir = world_move.normalized()
+			else:
+				pass_dir = cur_skater.facing_dir
+			_trigger_auto_swing(cur_skater, pass_dir, 0.12)
+			cur_skater.pass_auto(pass_dir, 0.5, teammate)
+		else:
+			_call_ai_teammate_for_pass(cur_skater)
+
+	# Shoot button: hold to aim & charge with arrow (like ../hockey), release to fire!
+	if is_action_just_pressed_custom("shoot"):
+		if world_move.length_squared() > 0.01:
+			shot_dir = world_move.normalized()
+		elif cur_skater.facing_dir.length_squared() > 0.01:
+			shot_dir = Vector3(cur_skater.facing_dir.x, 0.0, cur_skater.facing_dir.z).normalized()
+		else:
+			shot_dir = Vector3(1.0 if cur_skater.home_team else -1.0, 0.0, 0.0)
+
+	if not is_action_pressed_custom("shoot"):
+		cur_skater.impulse(world_move.x, world_move.z)
+		cur_skater.charging = false
+		_hide_aim_arrow()
+	else:
+		if world_move.length_squared() > 0.01:
+			var cur_ang: float = atan2(shot_dir.z, shot_dir.x)
+			var tgt_ang: float = atan2(world_move.z, world_move.x)
+			var next_ang: float = lerp_angle(cur_ang, tgt_ang, clampf(delta * 7.5, 0.0, 1.0))
+			shot_dir = Vector3(cos(next_ang), 0.0, sin(next_ang))
+		power = clampf(power + delta * 1.8, 0.0, 1.0)
+		cur_skater.charging = true
+		cur_skater.facing_dir = cur_skater.facing_dir.lerp(shot_dir, clampf(delta * 12.0, 0.0, 1.0)).normalized()
+		_update_aim_arrow_3d(shot_dir, power)
+
+	if is_action_just_released_custom("shoot"):
+		if cur_skater.puck != null:
+			_trigger_auto_swing(cur_skater, shot_dir, clampf(power * 0.85, 0.10, 0.90))
+			cur_skater.shoot_auto(shot_dir, power)
+		power = 0.0
+		cur_skater.charging = false
+		_hide_aim_arrow()
+
+	# Automated stickhandling & 3D stick animation
+	if auto_swing_timer > 0.0:
+		auto_swing_timer = maxf(0.0, auto_swing_timer - delta)
+		cur_skater.set_stick_control(auto_swing_follow_angle, 1.58, auto_swing_loft, 0.0)
+	elif cur_skater.puck != null and is_instance_valid(cur_skater.puck):
+		var carry_dir: Vector3 = shot_dir if cur_skater.charging else Vector3(cur_skater.facing_dir.x, 0.0, cur_skater.facing_dir.z)
+		if carry_dir.length_squared() < 0.001:
+			carry_dir = Vector3(1.0 if cur_skater.home_team else -1.0, 0.0, 0.0)
+		else:
+			carry_dir = carry_dir.normalized()
+		var side_dir := Vector3(-carry_dir.z, 0.0, carry_dir.x)
+		var horiz_spd: float = Vector2(cur_skater.linear_velocity.x, cur_skater.linear_velocity.z).length()
+		var dribble_lat: float = 0.22
+		if not cur_skater.charging:
+			auto_dribble_phase += delta * (4.0 + clampf(horiz_spd * 0.45, 0.0, 4.0))
+			dribble_lat = sin(auto_dribble_phase) * clampf(0.10 + horiz_spd * 0.022, 0.10, 0.28)
+		var carry_dist: float = 1.24 if cur_skater.charging else 1.18
+		var sk_xz := Vector3(cur_skater.global_position.x, 0.0, cur_skater.global_position.z)
+		var pocket: Vector3 = sk_xz + carry_dir * carry_dist + side_dir * dribble_lat
+		var max_x: float = Globals.RINK_HALF_LENGTH - 0.55
+		var max_z: float = Globals.RINK_HALF_WIDTH - 0.55
+		pocket.x = clampf(pocket.x, -max_x, max_x)
+		pocket.z = clampf(pocket.z, -max_z, max_z)
+		pocket.y = Puck.PUCK_HEIGHT * 0.5 + 0.008
+		cur_skater.puck.set_auto_carry_target(pocket)
+
+		var to_pocket: Vector3 = pocket - sk_xz
+		var pocket_ang: float = atan2(to_pocket.z, to_pocket.x)
+		var pocket_reach: float = clampf(to_pocket.length(), Stick3D.MIN_REACH, Stick3D.MAX_REACH)
+		if cur_skater.charging:
+			var windup_offset: float = lerpf(0.28, 1.05, power)
+			var windup_ang: float = wrapf(pocket_ang - windup_offset, -PI, PI)
+			cur_skater.set_stick_control(windup_ang, clampf(pocket_reach + power * 0.25, Stick3D.MIN_REACH, Stick3D.MAX_REACH), power * 0.75, power * 0.45)
+		else:
+			cur_skater.set_stick_control(pocket_ang, pocket_reach, 0.0, 0.0)
+	else:
+		# Off-puck: hold stick naturally toward nearby puck (or ready in facing direction)
+		if cur_skater.charging:
+			var base_ang: float = atan2(shot_dir.z, shot_dir.x)
+			var windup_ang: float = wrapf(base_ang - lerpf(0.35, 1.05, power), -PI, PI)
+			cur_skater.set_stick_control(windup_ang, lerpf(1.25, 1.55, power), power * 0.75, power * 0.40)
+		else:
+			var near_puck: Puck = Globals.get_closest_active_puck(cur_skater.global_position)
+			if near_puck != null and near_puck.visible and not near_puck.freeze and cur_skater.global_position.distance_to(near_puck.global_position) < 4.5:
+				var to_p: Vector3 = near_puck.global_position - cur_skater.global_position
+				to_p.y = 0.0
+				if to_p.length_squared() > 0.01:
+					cur_skater.set_stick_control(atan2(to_p.z, to_p.x), clampf(to_p.length(), 1.05, 1.55), 0.0, 0.0)
+					return
+			var f: Vector3 = cur_skater.facing_dir
+			var f_ang: float = atan2(f.z, f.x) if f.length_squared() > 0.01 else (0.0 if cur_skater.home_team else PI)
+			cur_skater.set_stick_control(wrapf(f_ang + 0.18, -PI, PI), Stick3D.DEFAULT_REACH, 0.0, 0.0)
+
+
+func handle(delta: float, cur_skater) -> void:
 	self.skater = cur_skater
 	if cur_skater is Skater and (cur_skater.anim_state == "fighting" or cur_skater.anim_state == "fight_spectate"):
+		_hide_aim_arrow()
+		power = 0.0
+		cur_skater.charging = false
 		return
 
 	var cam_axes: Dictionary = _get_camera_basis_xz()
@@ -356,24 +765,20 @@ func handle(_delta: float, cur_skater) -> void:
 	if "sprinting" in cur_skater:
 		cur_skater.sprinting = is_action_pressed_custom("sprint")
 
+	if cur_skater is Skater and is_auto_stick_enabled():
+		_handle_auto_stick(delta, cur_skater, world_move)
+		return
+
+	_hide_aim_arrow()
+	power = 0.0
+	if cur_skater is Skater:
+		cur_skater.charging = false
+		if cur_skater.stick:
+			cur_skater.stick.suppress_aim_reticle = false
+
 	# Call for pass from AI teammate (they physically swing their stick to pass to you!)
 	if cur_skater is Skater and is_action_just_pressed_custom("pass"):
-		var active_pucks: Array[Puck] = []
-		for pnode in get_tree().get_nodes_in_group("pucks"):
-			if pnode is Puck and pnode.visible and not pnode.freeze:
-				active_pucks.append(pnode as Puck)
-		if not active_pucks.is_empty():
-			var best_mate: Skater = null
-			var best_d: float = 3.2
-			for node in get_tree().get_nodes_in_group("skaters"):
-				if node is Skater and node != cur_skater and node.home_team == cur_skater.home_team and node.ghost == null and not node.is_out_of_play():
-					for p_item in active_pucks:
-						var d: float = node.global_position.distance_to(p_item.global_position)
-						if d < best_d:
-							best_d = d
-							best_mate = node
-			if best_mate != null:
-				best_mate.request_pass_to(cur_skater)
+		_call_ai_teammate_for_pass(cur_skater)
 
 	# Skating impulse in 3D camera-relative XZ plane
 	cur_skater.impulse(world_move.x, world_move.z)

@@ -368,6 +368,7 @@ func _update_players() -> void:
 
 	if is_replay:
 		update_replay_skip_ui()
+	_update_hud_hint()
 
 
 func get_active_players() -> Array:
@@ -1575,7 +1576,17 @@ func _update_hud_hint() -> void:
 	if hud_hint_label == null:
 		return
 	var cam_names := ["3rd-Person Follow", "Puck Lock", "Broadcast 3D"]
-	hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick  |  LMB/LT: Lift Stick  |  RMB/Space/RT: Loft Blade  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
+	var any_auto: bool = false
+	var any_manual: bool = false
+	for p in get_active_players():
+		if p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled():
+			any_auto = true
+		else:
+			any_manual = true
+	if any_auto and not any_manual:
+		hud_hint_label.text = "WASD/L-Stick: Skate & Aim  |  Hold Shoot: Aim & Fire  |  Pass: Pass/Call  |  Check: Check  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
+	else:
+		hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick  |  LMB/LT: Lift Stick  |  RMB/Space/RT: Loft Blade  |  MMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
 
 
 func show_banner(text: String, accent_color: Color = Color.GOLD, duration: float = 2.5) -> void:

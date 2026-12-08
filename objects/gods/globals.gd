@@ -49,8 +49,8 @@ const ACTION_LABELS: Dictionary = {
 	"skate_down": "Skate Back",
 	"skate_left": "Skate Left",
 	"skate_right": "Skate Right",
-	"shoot": "Blade Loft / High Shot (Fight: Cross)",
-	"pass": "Call for Pass (Fight: Uppercut)",
+	"shoot": "Shoot (Auto-Stick) / Blade Loft (Fight: Cross)",
+	"pass": "Pass / Call for Pass (Fight: Uppercut)",
 	"check": "Check (Fight: Jab)",
 	"grab": "Grab / Hold (Fight: Block)",
 	"sprint": "Sprint (Fight: Block)",
@@ -62,8 +62,8 @@ const ACTION_SHORT_LABELS: Dictionary = {
 	"skate_down": "Back",
 	"skate_left": "Left",
 	"skate_right": "Right",
-	"shoot": "Loft",
-	"pass": "Call",
+	"shoot": "Shoot",
+	"pass": "Pass",
 	"check": "Check",
 	"grab": "Grab",
 	"sprint": "Sprint",
@@ -125,6 +125,8 @@ const DEFAULT_JOYPAD_BINDINGS: Dictionary = {
 var player_devices: Array[int] = []
 var player_teams: Array[int] = []
 var player_auto_swap: Array[bool] = []
+var player_auto_stick: Array[bool] = []
+var device_auto_stick: Dictionary = {} # device_id -> bool (persisted per-device preference)
 var player_colors: Array[Color] = [Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW]
 var player_colors_map = {}
 var keyboard_bindings: Dictionary = {} # device_id (-2 or -3) -> Dictionary[action -> int physical_keycode]
@@ -1318,8 +1320,26 @@ func get_device_display_name(device_id: int) -> String:
 	return "Pad %d (%s)" % [device_id + 1, raw_name]
 
 
-func get_controls_summary_short(device_id: int) -> String:
+func get_device_auto_stick(device_id: int) -> bool:
+	return bool(device_auto_stick.get(device_id, false))
+
+
+func set_device_auto_stick(device_id: int, enabled: bool) -> void:
+	device_auto_stick[device_id] = enabled
+	save_settings()
+
+
+func is_player_auto_stick(player_index: int, device_id: int = -1) -> bool:
+	if player_index >= 0 and player_index < player_auto_stick.size():
+		return player_auto_stick[player_index]
+	if device_id != -1:
+		return get_device_auto_stick(device_id)
+	return false
+
+
+func get_controls_summary_short(device_id: int, auto_stick: bool = false) -> String:
 	var sh: String = format_device_binding(device_id, "shoot")
+	var pa: String = format_device_binding(device_id, "pass")
 	var ch: String = format_device_binding(device_id, "check")
 	if is_keyboard_device(device_id):
 		var mv: String = "%s%s%s%s" % [
@@ -1335,7 +1355,11 @@ func get_controls_summary_short(device_id: int) -> String:
 				format_device_binding(device_id, "skate_down"),
 				format_device_binding(device_id, "skate_right"),
 			]
+		if auto_stick:
+			return "Move/Aim:%s  Shoot:%s (Hold)  Pass:%s  Check:%s" % [mv, sh, pa, ch]
 		return "Move:%s  Stick:Mouse  Lift:LMB  Loft:RMB/%s  Check:%s" % [mv, sh, ch]
+	if auto_stick:
+		return "Move/Aim:L-Stick  Shoot:%s (Hold)  Pass:%s  Check:%s" % [sh, pa, ch]
 	return "Move:L-Stick  Stick:R-Stick  Lift:LT  Loft:RT/%s  Check:%s" % [sh, ch]
 
 
@@ -1352,20 +1376,53 @@ func get_pause_controls_text() -> String:
 		if dev >= 0:
 			pad_id = dev
 			break
+	var any_auto_stick: bool = false
+	var any_manual_stick: bool = false
+	if manager != null and manager.has_method("get_active_players"):
+		for p in manager.get_active_players():
+			if p.has_method("is_auto_stick_enabled") and p.is_auto_stick_enabled():
+				any_auto_stick = true
+			else:
+				any_manual_stick = true
+	if not any_auto_stick and not any_manual_stick:
+		any_manual_stick = true
+
+	var stick_lines: String = ""
+	if any_auto_stick and not any_manual_stick:
+		stick_lines = (
+			"AUTO-STICK CONTROLS (Keyboard / Gamepad)\n"
+			+ "Skate & Aim: %s / L-Stick  |  Hold Shoot (%s / %s): Aim & Charge, Release to Fire\n" % [
+				kb_move,
+				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+			]
+			+ "Pass / Call for Pass: %s / %s  |  Camera: MMB Drag & C\n" % [
+				format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
+			]
+		)
+	else:
+		stick_lines = (
+			"3D STICK CONTROLS (Keyboard+Mouse / Gamepad)\n"
+			+ "Skate: %s / L-Stick  |  Manual Stick: Mouse / R-Stick  |  Lift: LMB / LT  |  Loft: RMB or %s / RT or %s\n" % [
+				kb_move,
+				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+			]
+		)
+		if any_auto_stick:
+			stick_lines += "Auto-Stick Mode: Hold %s / %s to Aim & Shoot  |  %s / %s to Pass\n" % [
+				format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+				format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
+			]
+
 	return (
-		"3D MANUAL STICK CONTROLS (Keyboard+Mouse / Gamepad)\n"
-		+ "Skate: %s / L-Stick  |  Stick Angle & Hit Puck: Mouse / R-Stick\n" % [kb_move]
-		+ "Lift Stick: LMB / LT  |  Open Blade (Loft): RMB or %s / RT or %s  |  Camera: MMB Drag & C\n" % [
-			format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
-		]
-		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s  |  Call Pass: %s / %s\n" % [
+		stick_lines
+		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s  |  Pass/Call: %s / %s\n" % [
 			format_device_binding(DEVICE_KEYBOARD_1, "check"), format_device_binding(pad_id, "check"),
 			format_device_binding(DEVICE_KEYBOARD_1, "grab"), format_device_binding(pad_id, "grab"),
 			format_device_binding(DEVICE_KEYBOARD_1, "sprint"), format_device_binding(pad_id, "sprint"),
 			format_device_binding(DEVICE_KEYBOARD_1, "swap"), format_device_binding(pad_id, "swap"),
 			format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
 		]
-		+ "Fight: Check=Jab, Loft=Cross, Call=Uppercut, Grab/Sprint=Block"
+		+ "Fight: Check=Jab, Shoot=Cross, Pass=Uppercut, Grab/Sprint=Block"
 	)
 
 
@@ -1390,6 +1447,7 @@ func load_settings() -> void:
 		DEVICE_KEYBOARD_2: _default_kb_bindings(DEVICE_KEYBOARD_2),
 	}
 	joypad_bindings = {}
+	device_auto_stick = {}
 	var config = ConfigFile.new()
 	var err = config.load(save_path)
 	if err == OK:
@@ -1404,6 +1462,11 @@ func load_settings() -> void:
 		if config.has_section("Controls"):
 			for key in config.get_section_keys("Controls"):
 				var raw = config.get_value("Controls", key, null)
+				if key.begins_with("auto_stick_"):
+					var dev_str_as: String = key.trim_prefix("auto_stick_")
+					if dev_str_as.is_valid_int():
+						device_auto_stick[int(dev_str_as)] = bool(raw)
+					continue
 				if not (raw is Dictionary):
 					continue
 				if key.begins_with("kb_"):
@@ -1446,6 +1509,8 @@ func save_settings() -> void:
 		config.set_value("Controls", "kb_%d" % int(dev_id), keyboard_bindings[dev_id])
 	for dev_id in joypad_bindings.keys():
 		config.set_value("Controls", "joy_%d" % int(dev_id), joypad_bindings[dev_id])
+	for dev_id in device_auto_stick.keys():
+		config.set_value("Controls", "auto_stick_%d" % int(dev_id), bool(device_auto_stick[dev_id]))
 	config.save(save_path)
 
 

@@ -358,16 +358,20 @@ func handle(_delta: float, cur_skater) -> void:
 
 	# Call for pass from AI teammate (they physically swing their stick to pass to you!)
 	if cur_skater is Skater and is_action_just_pressed_custom("pass"):
-		var closest_puck: Puck = Globals.get_closest_node(cur_skater.global_position, "pucks") as Puck
-		if closest_puck != null:
+		var active_pucks: Array[Puck] = []
+		for pnode in get_tree().get_nodes_in_group("pucks"):
+			if pnode is Puck and pnode.visible and not pnode.freeze:
+				active_pucks.append(pnode as Puck)
+		if not active_pucks.is_empty():
 			var best_mate: Skater = null
 			var best_d: float = 3.2
 			for node in get_tree().get_nodes_in_group("skaters"):
 				if node is Skater and node != cur_skater and node.home_team == cur_skater.home_team and node.ghost == null and not node.is_out_of_play():
-					var d: float = node.global_position.distance_to(closest_puck.global_position)
-					if d < best_d:
-						best_d = d
-						best_mate = node
+					for p_item in active_pucks:
+						var d: float = node.global_position.distance_to(p_item.global_position)
+						if d < best_d:
+							best_d = d
+							best_mate = node
 			if best_mate != null:
 				best_mate.request_pass_to(cur_skater)
 

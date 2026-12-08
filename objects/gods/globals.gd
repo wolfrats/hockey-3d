@@ -145,12 +145,30 @@ var match_away_score: int = 0
 var match_ended_in: String = ""
 var match_shootout_home: int = 0
 var match_shootout_away: int = 0
+var match_mode_played: int = 0
+
+enum MatchMode {
+	MODE_5V5 = 0,
+	MODE_4V4 = 1,
+	MODE_3V3 = 2,
+	MODE_5V5_2_PUCKS = 3,
+	MODE_SHOOTOUT = 4,
+}
+
+const MATCH_MODE_LABELS: Array[String] = [
+	"5v5",
+	"4v4",
+	"3v3",
+	"5v5 (2 Pucks)",
+	"Shootout Only",
+]
 
 var home_team_index: int = 0
 var away_team_index: int = 1
 var allow_goalie_control: bool = false
 var home_ai_difficulty: int = 0
 var away_ai_difficulty: int = 0
+var match_mode: int = MatchMode.MODE_5V5
 var ot_mode: int = 2 # 0 = Ties Allowed, 1 = 3v3 Sudden Death OT, 2 = 3v3 OT + Shootout
 var sfx_volume: float = 1.0
 var sounds: Dictionary[String, AudioStreamPlayer2D] = {}
@@ -609,6 +627,62 @@ func get_closest_node(from_position, group_name: String) -> Node:
 					min_distance = distance
 					closest_node = node
 	return closest_node
+
+func get_effective_match_mode() -> int:
+	if Season.season_on:
+		return MatchMode.MODE_5V5
+	return clampi(match_mode, 0, MATCH_MODE_LABELS.size() - 1)
+
+func get_match_mode_name(mode: int = -1) -> String:
+	var m: int = get_effective_match_mode() if mode < 0 else clampi(mode, 0, MATCH_MODE_LABELS.size() - 1)
+	return MATCH_MODE_LABELS[m]
+
+func get_mode_skaters_per_team(mode: int = -1) -> int:
+	var m: int = get_effective_match_mode() if mode < 0 else clampi(mode, 0, MATCH_MODE_LABELS.size() - 1)
+	match m:
+		MatchMode.MODE_3V3:
+			return 3
+		MatchMode.MODE_4V4:
+			return 4
+		_:
+			return 5
+
+func get_mode_puck_count(mode: int = -1) -> int:
+	var m: int = get_effective_match_mode() if mode < 0 else clampi(mode, 0, MATCH_MODE_LABELS.size() - 1)
+	return 2 if m == MatchMode.MODE_5V5_2_PUCKS else 1
+
+func is_shootout_only_mode(mode: int = -1) -> bool:
+	var m: int = get_effective_match_mode() if mode < 0 else clampi(mode, 0, MATCH_MODE_LABELS.size() - 1)
+	return m == MatchMode.MODE_SHOOTOUT
+
+func get_closest_active_puck(from_position: Vector3) -> Puck:
+	var nodes := get_tree().get_nodes_in_group("pucks")
+	var best_live: Puck = null
+	var best_live_dist: float = INF
+	var best_vis: Puck = null
+	var best_vis_dist: float = INF
+	var best_any: Puck = null
+	var best_any_dist: float = INF
+	for node in nodes:
+		if not (node is Puck):
+			continue
+		var p: Puck = node as Puck
+		var d: float = from_position.distance_squared_to(p.global_position)
+		if d < best_any_dist:
+			best_any_dist = d
+			best_any = p
+		if p.visible:
+			if d < best_vis_dist:
+				best_vis_dist = d
+				best_vis = p
+			if not p.freeze and p.colidable and d < best_live_dist:
+				best_live_dist = d
+				best_live = p
+	if best_live != null:
+		return best_live
+	if best_vis != null:
+		return best_vis
+	return best_any
 
 func get_team_colors(team_index: int, is_home: bool) -> Dictionary:
 	var idx: int = clampi(team_index, 0, StatBook.TEAMS.size() - 1)
@@ -1326,6 +1400,7 @@ func load_settings() -> void:
 		away_team_index = config.get_value("Settings", "away_team_index", 1)
 		sfx_volume = clampf(float(config.get_value("Settings", "sfx_volume", 1.0)), 0.0, 1.0)
 		ot_mode = clampi(int(config.get_value("Settings", "ot_mode", 2)), 0, 2)
+		match_mode = clampi(int(config.get_value("Settings", "match_mode", MatchMode.MODE_5V5)), 0, MATCH_MODE_LABELS.size() - 1)
 		if config.has_section("Controls"):
 			for key in config.get_section_keys("Controls"):
 				var raw = config.get_value("Controls", key, null)
@@ -1366,6 +1441,7 @@ func save_settings() -> void:
 	config.set_value("Settings", "away_team_index", away_team_index)
 	config.set_value("Settings", "sfx_volume", sfx_volume)
 	config.set_value("Settings", "ot_mode", ot_mode)
+	config.set_value("Settings", "match_mode", match_mode)
 	for dev_id in keyboard_bindings.keys():
 		config.set_value("Controls", "kb_%d" % int(dev_id), keyboard_bindings[dev_id])
 	for dev_id in joypad_bindings.keys():

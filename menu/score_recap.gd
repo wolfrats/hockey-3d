@@ -22,7 +22,12 @@ func _ready() -> void:
 		suffix = " (OT)"
 	elif Globals.match_ended_in == "SO":
 		suffix = " (SO %d-%d)" % [Globals.match_shootout_home, Globals.match_shootout_away]
-	score_label.text = "%s %d - %d %s%s" % [home_name, Globals.match_home_score, Globals.match_away_score, away_name, suffix]
+	elif Globals.match_ended_in == "SO_ONLY":
+		suffix = " (Shootout)"
+	var mode_tag: String = ""
+	if not Season.season_on and Globals.match_mode_played != Globals.MatchMode.MODE_5V5 and Globals.match_mode_played != Globals.MatchMode.MODE_SHOOTOUT:
+		mode_tag = " [%s]" % Globals.get_match_mode_name(Globals.match_mode_played)
+	score_label.text = "%s %d - %d %s%s%s" % [home_name, Globals.match_home_score, Globals.match_away_score, away_name, suffix, mode_tag]
 
 	# Widen scroll container slightly so named box scores fit nicely
 	var scroll := stats_container.get_parent() as ScrollContainer

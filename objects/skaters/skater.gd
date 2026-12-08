@@ -653,9 +653,8 @@ func _physics_process(delta: float) -> void:
 			facing_dir = diff_l.normalized()
 	elif anim_state == "face_off":
 		# Skaters stay positioned at the faceoff spot, while controlling their 3D stick manually to win the draw!
-		var pucks := get_tree().get_nodes_in_group("pucks")
-		if pucks.size() > 0 and pucks[0] is Puck:
-			var p: Puck = pucks[0] as Puck
+		var p: Puck = Globals.get_closest_active_puck(global_position)
+		if p != null:
 			var to_p: Vector3 = p.global_position - global_position
 			to_p.y = 0.0
 			if to_p.length_squared() > 0.01:

@@ -25,6 +25,7 @@ var replay_possessed: bool = false
 var trail: PuckTrail3D = null
 var shadow_disc: MeshInstance3D = null
 var ring_mesh: MeshInstance3D = null
+var ring_color: Color = Color(0.18, 0.22, 0.28)
 var _board_sound_cd: float = 0.0
 var _stick_hit_cooldowns: Dictionary = {} # skater_id -> float
 var _col_node: CollisionShape3D = null
@@ -100,7 +101,7 @@ func _build_visuals() -> void:
 		ring_mesh.mesh = tor
 		ring_mesh.position = Vector3(0.0, PUCK_HEIGHT * 0.45, 0.0)
 		var rmat := StandardMaterial3D.new()
-		rmat.albedo_color = Color(0.18, 0.22, 0.28)
+		rmat.albedo_color = ring_color
 		rmat.roughness = 0.4
 		ring_mesh.material_override = rmat
 		add_child(ring_mesh)
@@ -127,6 +128,12 @@ func _build_visuals() -> void:
 	trail = PuckTrail3D.new()
 	trail.name = "Trail"
 	add_child(trail)
+
+
+func set_ring_color(col: Color) -> void:
+	ring_color = col
+	if ring_mesh != null and ring_mesh.material_override is StandardMaterial3D:
+		(ring_mesh.material_override as StandardMaterial3D).albedo_color = col
 
 
 func home(target_pos: Vector3 = Vector3(INF, INF, INF)) -> void:

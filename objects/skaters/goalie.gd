@@ -342,6 +342,26 @@ func _process(delta: float) -> void:
 			right_pad_pivot.rotation.z = lerpf(right_pad_pivot.rotation.z, 0.0, rec)
 
 
+func _select_threat_puck() -> Puck:
+	var pucks := get_tree().get_nodes_in_group("pucks")
+	var best: Puck = null
+	var best_score: float = INF
+	var toward_sign: float = -1.0 if home_team else 1.0
+	for node in pucks:
+		if not (node is Puck):
+			continue
+		var p: Puck = node as Puck
+		if not p.visible:
+			continue
+		var dist: float = global_position.distance_to(p.global_position)
+		var approach_speed: float = maxf(0.0, p.linear_velocity.x * toward_sign)
+		var score: float = dist - approach_speed * 0.65
+		if score < best_score:
+			best_score = score
+			best = p
+	return best
+
+
 func _physics_process(delta: float) -> void:
 	if Globals.manager != null and Globals.manager.is_replay:
 		return
@@ -349,7 +369,7 @@ func _physics_process(delta: float) -> void:
 		ghost.handle(delta, self)
 		return
 
-	var puck_node: Puck = Globals.get_closest_node(global_position, "pucks") as Puck
+	var puck_node: Puck = _select_threat_puck()
 	if puck_node == null:
 		return
 

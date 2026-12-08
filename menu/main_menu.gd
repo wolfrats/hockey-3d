@@ -12,6 +12,7 @@ var Holder: Control
 var BackHolder: Control
 
 func _ready() -> void:
+	Season.season_on = false
 	Joy = VirtualJoystick.new()
 	Joy.action_left = &"skate_left"
 	Joy.action_right = &"skate_right"

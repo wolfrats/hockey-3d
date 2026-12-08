@@ -4,11 +4,16 @@ extends Node3D
 signal shot(team: bool, position: Vector3, vector: Vector3)
 
 const FAN_SCENE = preload("res://objects/environment/fan.tscn")
+const PUCK_SCENE = preload("res://objects/environment/puck.tscn")
 const PAUSE_MENU_SCRIPT = preload("res://objects/gods/pause_menu.gd")
 const FIGHT_CONTROLLER_SCRIPT = preload("res://objects/gods/fight_controller.gd")
 const MITES_CONTROLLER_SCRIPT = preload("res://objects/gods/mites_controller.gd")
 
 @export var is_practice: bool = false
+var match_mode: int = Globals.MatchMode.MODE_5V5
+var skaters_per_team: int = 5
+var puck_count: int = 1
+var last_scoring_puck: Puck = null
 var home_score: int = 0
 var away_score: int = 0
 var current_period: int = 1
@@ -22,6 +27,7 @@ var timer_label: Label
 var period_label: Label
 var hud_hint_label: Label
 var puck_pointer_label: Label
+var puck_pointer_labels: Array[Label] = []
 var anim_manager: AnimationManager
 var main_camera: Camera3D
 var pause_menu: PauseMenu = null
@@ -113,19 +119,22 @@ func _ready() -> void:
 	ice_spray_pool.name = "IceSprayPool3D"
 	add_child(ice_spray_pool)
 
+	if not is_practice:
+		Globals.clear_match_stats()
+		_apply_match_mode_setup()
+
 	setup_multiplayer()
 
 	setup_ui()
 
 	if not is_practice:
+		time_remaining = Globals.period_length
 		anim_manager = AnimationManager.new()
 		add_child(anim_manager)
 		fight_controller = FIGHT_CONTROLLER_SCRIPT.new()
 		add_child(fight_controller)
 		mites_controller = MITES_CONTROLLER_SCRIPT.new()
 		add_child(mites_controller)
-		time_remaining = Globals.period_length
-		Globals.clear_match_stats()
 	else:
 		if score_label:
 			score_label.text = "PRACTICE RINK"
@@ -135,6 +144,59 @@ func _ready() -> void:
 			timer_label.text = ""
 
 	_spawn_3d_crowd()
+
+
+func is_shootout_only() -> bool:
+	return not is_practice and match_mode == Globals.MatchMode.MODE_SHOOTOUT
+
+
+func get_active_skater_limit() -> int:
+	if is_overtime_3v3():
+		return 3
+	return skaters_per_team
+
+
+func _apply_match_mode_setup() -> void:
+	match_mode = Globals.get_effective_match_mode()
+	Globals.match_mode_played = match_mode
+	skaters_per_team = Globals.get_mode_skaters_per_team(match_mode)
+	puck_count = Globals.get_mode_puck_count(match_mode)
+	last_scoring_puck = null
+
+	for team_name in ["Team1", "Team2"]:
+		var team_node := get_node_or_null(team_name)
+		if team_node == null:
+			continue
+		var children := team_node.get_children()
+		for i in range(children.size()):
+			if children[i] is Skater:
+				var sk: Skater = children[i] as Skater
+				sk.set_ot_benched(i >= skaters_per_team)
+				# Center the lone defenseman symmetrically in 4v4
+				if skaters_per_team == 4 and i == 3:
+					sk.base_initial_position.z = 0.0
+					sk.initial_position.z = 0.0
+					sk.global_position.z = 0.0
+
+	if puck_count > 1:
+		var pucks_node := get_node_or_null("Pucks")
+		if pucks_node != null:
+			var existing_pucks: Array[Puck] = []
+			for child in pucks_node.get_children():
+				if child is Puck:
+					existing_pucks.append(child as Puck)
+			while existing_pucks.size() < puck_count:
+				var extra_puck: Puck = PUCK_SCENE.instantiate() as Puck
+				extra_puck.name = "Puck%d" % (existing_pucks.size() + 1)
+				pucks_node.add_child(extra_puck)
+				existing_pucks.append(extra_puck)
+			for i in range(existing_pucks.size()):
+				var z_off: float = (float(i) - float(existing_pucks.size() - 1) * 0.5) * 0.90
+				var p_init := Vector3(0.0, 0.06, z_off)
+				existing_pucks[i].initial_position = p_init
+				existing_pucks[i].home(p_init)
+				if i == 1 and existing_pucks[i].has_method("set_ring_color"):
+					existing_pucks[i].set_ring_color(Color(1.0, 0.62, 0.14))
 
 
 func _spawn_3d_crowd() -> void:
@@ -623,7 +685,22 @@ func start_shootout() -> void:
 	shootout_away_results.clear()
 	shootout_home_idx = 0
 	shootout_away_idx = 0
+	last_scoring_puck = null
 	cancel_delayed_penalty()
+
+	# Shootout always uses a single puck even if regulation had 2 pucks
+	var pucks := get_tree().get_nodes_in_group("pucks")
+	for i in range(1, pucks.size()):
+		var extra = pucks[i]
+		if extra is Puck:
+			extra.remove_from_group("pucks")
+			extra.visible = false
+			extra.freeze = true
+			extra.colidable = false
+
+	if is_shootout_only():
+		_cam_initialized = false
+
 	if anim_manager:
 		anim_manager.set_phase(AnimationManager.Phase.SHOOTOUT_SETUP)
 
@@ -749,6 +826,29 @@ func step_shootout(delta: float) -> void:
 		return
 
 
+func _build_shootout_skater_info(skater: Skater) -> Dictionary:
+	var current_name: String = "Home AI" if skater.home_team else "Away AI"
+	var p_index: int = -1
+	var p_color: Color = Color(0, 0, 0, 0)
+	if skater.ghost:
+		current_name = skater.ghost.name
+		var raw_idx = skater.ghost.get("player_index")
+		if raw_idx is int and raw_idx >= 0 and raw_idx < Globals.player_colors.size():
+			p_index = raw_idx
+			p_color = Globals.player_colors[p_index]
+		else:
+			p_color = Globals.get_player_color_from_label(current_name)
+	return {
+		"team_index": skater.get_team_index(),
+		"home_team": skater.home_team,
+		"number": skater.jersey_number,
+		"name": skater.skater_name,
+		"player_label": current_name,
+		"player_index": p_index,
+		"player_color": p_color,
+	}
+
+
 func conclude_shootout_attempt(scored: bool) -> void:
 	if anim_manager == null or anim_manager.current_phase != AnimationManager.Phase.SHOOTOUT_ACTIVE:
 		return
@@ -764,12 +864,48 @@ func conclude_shootout_attempt(scored: bool) -> void:
 		if shootout_shooter != null and is_instance_valid(shootout_shooter):
 			shootout_shooter.celebrating = true
 			shootout_shooter.anim_state = "skating_around"
+			if is_shootout_only():
+				var s_info: Dictionary = _build_shootout_skater_info(shootout_shooter)
+				var p_label: String = str(s_info.get("player_label", ""))
+				if p_label != "":
+					Globals.scorer_stats[p_label] = int(Globals.scorer_stats.get(p_label, 0)) + 1
+				Globals.record_skater_stat(
+					shootout_shooter.get_team_index(),
+					shootout_shooter.home_team,
+					shootout_shooter.jersey_number,
+					shootout_shooter.skater_name,
+					"goals",
+					1
+				)
+				Globals.record_goal({
+					"team_home": shootout_turn_home,
+					"team_index": shootout_shooter.get_team_index(),
+					"scorer_info": s_info,
+					"assist_info": {},
+					"tag": "SHOOTOUT GOAL",
+					"period": shootout_round,
+					"period_label": "SO Rd %d" % shootout_round,
+					"clock": "",
+					"home_score": shootout_home_goals,
+					"away_score": shootout_away_goals,
+				})
 		show_banner("SHOOTOUT GOAL!", Color(0.2, 0.9, 0.3), 2.0)
 	else:
 		if shootout_turn_home:
 			shootout_home_results.append("X")
 		else:
 			shootout_away_results.append("X")
+		if is_shootout_only() and shootout_goalie_touched:
+			var def_goalie := get_team_goalie(not shootout_turn_home)
+			if def_goalie != null:
+				Globals.record_skater_stat(
+					def_goalie.get_team_index(),
+					def_goalie.home_team,
+					def_goalie.jersey_number,
+					def_goalie.skater_name,
+					"saves",
+					1
+				)
 		Globals.play_sound_at("Blip1", Vector3.ZERO, false)
 		show_banner("SAVED!" if shootout_goalie_touched else "NO GOAL!", Color(0.95, 0.35, 0.25), 2.0)
 
@@ -800,11 +936,16 @@ func advance_shootout_turn() -> void:
 			clinched = true
 
 	if clinched:
-		if shootout_home_goals > shootout_away_goals:
-			home_score += 1
+		if is_shootout_only():
+			home_score = shootout_home_goals
+			away_score = shootout_away_goals
+			Globals.match_ended_in = "SO_ONLY"
 		else:
-			away_score += 1
-		Globals.match_ended_in = "SO"
+			if shootout_home_goals > shootout_away_goals:
+				home_score += 1
+			else:
+				away_score += 1
+			Globals.match_ended_in = "SO"
 		Globals.match_shootout_home = shootout_home_goals
 		Globals.match_shootout_away = shootout_away_goals
 		finish_match()
@@ -909,6 +1050,8 @@ func _update_third_person_camera(delta: float) -> void:
 
 	var pucks := get_tree().get_nodes_in_group("pucks")
 	var primary_puck: Puck = pucks[0] as Puck if (pucks.size() > 0 and pucks[0] is Puck) else null
+	if is_replay and last_scoring_puck != null and is_instance_valid(last_scoring_puck):
+		primary_puck = last_scoring_puck
 	var active_players := get_active_players()
 
 	var use_overview: bool = false
@@ -937,6 +1080,9 @@ func _update_third_person_camera(delta: float) -> void:
 		# True 3D Third-Person Camera behind the player's skater!
 		var sk: Node3D = active_players[0].skater
 		var sk_pos: Vector3 = sk.global_position
+		var focus_puck: Puck = Globals.get_closest_active_puck(sk_pos)
+		if focus_puck == null:
+			focus_puck = primary_puck
 		var attack_yaw: float = 0.0 if ("home_team" in sk and sk.home_team) else PI
 
 		if not _cam_initialized:
@@ -945,8 +1091,8 @@ func _update_third_person_camera(delta: float) -> void:
 
 		# Automatic gentle yaw guidance when NOT manually MMB-orbiting
 		if not _cam_orbiting:
-			if camera_mode == CameraMode.THIRD_PERSON_PUCK_LOCK and primary_puck != null:
-				var to_p := Vector3(primary_puck.global_position.x - sk_pos.x, 0.0, primary_puck.global_position.z - sk_pos.z)
+			if camera_mode == CameraMode.THIRD_PERSON_PUCK_LOCK and focus_puck != null:
+				var to_p := Vector3(focus_puck.global_position.x - sk_pos.x, 0.0, focus_puck.global_position.z - sk_pos.z)
 				if to_p.length() > 3.8:
 					var puck_yaw: float = atan2(to_p.z, to_p.x)
 					cam_yaw = lerp_angle(cam_yaw, puck_yaw, clampf(delta * 2.8, 0.0, 1.0))
@@ -973,11 +1119,11 @@ func _update_third_person_camera(delta: float) -> void:
 		desired_pos.y = maxf(2.2, desired_pos.y)
 
 		desired_look = sk_pos + fwd * 3.8 + Vector3(0.0, 0.85, 0.0)
-		# Subtle look bias toward puck when it's moderately ahead
-		if primary_puck != null:
-			var to_p: Vector3 = primary_puck.global_position - sk_pos
+		# Subtle look bias toward closest puck when it's moderately ahead
+		if focus_puck != null:
+			var to_p: Vector3 = focus_puck.global_position - sk_pos
 			if to_p.length() < 20.0:
-				desired_look = desired_look.lerp(primary_puck.global_position + Vector3(0.0, 0.4, 0.0), 0.22)
+				desired_look = desired_look.lerp(focus_puck.global_position + Vector3(0.0, 0.4, 0.0), 0.22)
 	else:
 		# Broadcast 3D / multi-human local play camera
 		var avg := Vector3.ZERO
@@ -986,7 +1132,16 @@ func _update_third_person_camera(delta: float) -> void:
 			if p.skater != null and is_instance_valid(p.skater):
 				avg += p.skater.global_position
 				count += 1
-		if primary_puck != null:
+		var puck_avg := Vector3.ZERO
+		var puck_vis_count: int = 0
+		for node in pucks:
+			if node is Puck and node.visible:
+				puck_avg += node.global_position
+				puck_vis_count += 1
+		if puck_vis_count > 0:
+			avg += puck_avg / float(puck_vis_count)
+			count += 1
+		elif primary_puck != null:
 			avg += primary_puck.global_position
 			count += 1
 		if count > 0:
@@ -1013,35 +1168,70 @@ func _update_third_person_camera(delta: float) -> void:
 		main_camera.look_at(cam_current_look, Vector3.UP)
 
 
+func _ensure_puck_pointer_labels(needed: int) -> void:
+	if ui_layer == null:
+		return
+	var colors: Array[Color] = [Color(1.0, 0.88, 0.25), Color(1.0, 0.62, 0.14)]
+	while puck_pointer_labels.size() < needed:
+		var idx: int = puck_pointer_labels.size()
+		var lbl := Label.new()
+		lbl.visible = false
+		lbl.label_settings = LabelSettings.new()
+		lbl.label_settings.font_size = 18
+		lbl.label_settings.font_color = colors[idx % colors.size()]
+		lbl.label_settings.outline_size = 4
+		lbl.label_settings.outline_color = Color.BLACK
+		ui_layer.add_child(lbl)
+		puck_pointer_labels.append(lbl)
+
+
 func _update_offscreen_puck_indicator() -> void:
-	if puck_pointer_label == null or main_camera == null:
+	if main_camera == null or ui_layer == null:
 		return
-	var pucks := get_tree().get_nodes_in_group("pucks")
-	if pucks.is_empty() or not (pucks[0] is Puck) or not pucks[0].visible:
-		puck_pointer_label.visible = false
-		return
-	var puck_pos: Vector3 = pucks[0].global_position
-	var vp_rect: Rect2 = get_viewport().get_visible_rect()
-	var is_behind: bool = main_camera.is_position_behind(puck_pos)
-	var screen_pos: Vector2 = main_camera.unproject_position(puck_pos)
-	var inner := vp_rect.grow(-36.0)
-	if not is_behind and inner.has_point(screen_pos):
-		puck_pointer_label.visible = false
+	var raw_pucks := get_tree().get_nodes_in_group("pucks")
+	var tracked_pucks: Array[Puck] = []
+	for node in raw_pucks:
+		if node is Puck and node.visible:
+			tracked_pucks.append(node as Puck)
+
+	if is_practice and tracked_pucks.size() > 1:
+		tracked_pucks = [tracked_pucks[0]]
+
+	_ensure_puck_pointer_labels(tracked_pucks.size())
+	for lbl in puck_pointer_labels:
+		lbl.visible = false
+
+	if tracked_pucks.is_empty():
 		return
 
-	puck_pointer_label.visible = true
+	var vp_rect: Rect2 = get_viewport().get_visible_rect()
+	var inner := vp_rect.grow(-36.0)
 	var center: Vector2 = vp_rect.size * 0.5
-	var dir: Vector2 = screen_pos - center
-	if is_behind:
-		dir = -dir
-	if dir.length_squared() < 1.0:
-		dir = Vector2.DOWN
-	dir = dir.normalized()
-	var clamped_x: float = clampf(center.x + dir.x * (vp_rect.size.x * 0.44), 38.0, vp_rect.size.x - 110.0)
-	var clamped_y: float = clampf(center.y + dir.y * (vp_rect.size.y * 0.42), 82.0, vp_rect.size.y - 54.0)
-	puck_pointer_label.position = Vector2(clamped_x, clamped_y)
-	var arrow: String = ">" if dir.x > 0.4 else ("<" if dir.x < -0.4 else ("v" if dir.y > 0.0 else "^"))
-	puck_pointer_label.text = "[PUCK %s]" % arrow
+	var multi: bool = tracked_pucks.size() > 1
+
+	for i in range(tracked_pucks.size()):
+		var lbl: Label = puck_pointer_labels[i]
+		var puck_pos: Vector3 = tracked_pucks[i].global_position
+		var is_behind: bool = main_camera.is_position_behind(puck_pos)
+		var screen_pos: Vector2 = main_camera.unproject_position(puck_pos)
+		if not is_behind and inner.has_point(screen_pos):
+			lbl.visible = false
+			continue
+
+		lbl.visible = true
+		var dir: Vector2 = screen_pos - center
+		if is_behind:
+			dir = -dir
+		if dir.length_squared() < 1.0:
+			dir = Vector2.DOWN
+		dir = dir.normalized()
+		var clamped_x: float = clampf(center.x + dir.x * (vp_rect.size.x * 0.44), 38.0, vp_rect.size.x - 126.0)
+		var clamped_y: float = clampf(center.y + dir.y * (vp_rect.size.y * 0.42), 82.0, vp_rect.size.y - 54.0)
+		if multi and i > 0:
+			clamped_y = clampf(clamped_y + 24.0, 82.0, vp_rect.size.y - 54.0)
+		lbl.position = Vector2(clamped_x, clamped_y)
+		var arrow: String = ">" if dir.x > 0.4 else ("<" if dir.x < -0.4 else ("v" if dir.y > 0.0 else "^"))
+		lbl.text = ("[PUCK %d %s]" % [i + 1, arrow]) if multi else ("[PUCK %s]" % arrow)
 
 
 # --- 3D Replay ---
@@ -1246,15 +1436,10 @@ func setup_ui() -> void:
 	timer_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	ui_layer.add_child(timer_label)
 
-	# Off-screen puck direction badge
-	puck_pointer_label = Label.new()
-	puck_pointer_label.visible = false
-	puck_pointer_label.label_settings = LabelSettings.new()
-	puck_pointer_label.label_settings.font_size = 18
-	puck_pointer_label.label_settings.font_color = Color(1.0, 0.88, 0.25)
-	puck_pointer_label.label_settings.outline_size = 4
-	puck_pointer_label.label_settings.outline_color = Color.BLACK
-	ui_layer.add_child(puck_pointer_label)
+	# Off-screen puck direction badges
+	puck_pointer_labels.clear()
+	_ensure_puck_pointer_labels(maxi(1, puck_count))
+	puck_pointer_label = puck_pointer_labels[0]
 
 	# Compact bottom-left controls hint
 	hud_hint_label = Label.new()
@@ -1432,7 +1617,20 @@ func _update_power_play_hud() -> void:
 
 	if delayed_penalty_offender != null and is_instance_valid(delayed_penalty_offender):
 		var adv_team: String = StatBook.TEAMS[Globals.away_team_index if delayed_penalty_offender.home_team else Globals.home_team_index]["name"]
-		pp_label.text = "DELAYED PENALTY  |  %s 6v5" % adv_team
+		var adv_home: bool = not delayed_penalty_offender.home_team
+		var adv_skaters: int = 0
+		var def_skaters: int = 0
+		for s in get_tree().get_nodes_in_group("skaters"):
+			if s is Skater and not s.ot_benched and not s.is_in_penalty():
+				if s.home_team == adv_home:
+					adv_skaters += 1
+				else:
+					def_skaters += 1
+		if adv_skaters <= 0 or def_skaters <= 0:
+			var limit: int = get_active_skater_limit()
+			adv_skaters = limit + 1
+			def_skaters = limit
+		pp_label.text = "DELAYED PENALTY  |  %s %dv%d" % [adv_team, adv_skaters, def_skaters]
 		var style: StyleBoxFlat = pp_panel.get_theme_stylebox("panel") as StyleBoxFlat
 		if style:
 			style.border_color = Color(1.0, 0.8, 0.1)
@@ -1494,10 +1692,25 @@ func _update_power_play_hud() -> void:
 		pp_panel.visible = false
 
 
+func _get_hud_mode_suffix() -> String:
+	match match_mode:
+		Globals.MatchMode.MODE_4V4:
+			return " (4v4)"
+		Globals.MatchMode.MODE_3V3:
+			return " (3v3)"
+		Globals.MatchMode.MODE_5V5_2_PUCKS:
+			return " (2 Pucks)"
+		_:
+			return ""
+
+
 func update_ui() -> void:
 	if score_label == null:
 		return
-	score_label.text = "%d - %d" % [home_score, away_score]
+	if is_shootout_only():
+		score_label.text = "%d - %d" % [shootout_home_goals, shootout_away_goals]
+	else:
+		score_label.text = "%d - %d" % [home_score, away_score]
 	if shootout_active:
 		period_label.text = "SHOOTOUT"
 		timer_label.text = "0:%02d" % maxi(0, int(ceil(shootout_shot_clock)))
@@ -1505,13 +1718,16 @@ func update_ui() -> void:
 		period_label.text = "1st Intermission"
 		timer_label.text = "MITES"
 	elif current_period == 4:
-		period_label.text = "OT (3v3)" if ot_is_3v3 else "OT"
+		var ot_tag: String = "3v3" if ot_is_3v3 else ""
+		if puck_count > 1:
+			ot_tag = (ot_tag + ", 2 Pucks") if ot_tag != "" else "2 Pucks"
+		period_label.text = ("OT (%s)" % ot_tag) if ot_tag != "" else "OT"
 		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	elif current_period > 4:
 		period_label.text = "OT %d" % (current_period - 3)
 		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	else:
-		period_label.text = "Period %d" % current_period
+		period_label.text = "Period %d%s" % [current_period, _get_hud_mode_suffix()]
 		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	_update_power_play_hud()
 

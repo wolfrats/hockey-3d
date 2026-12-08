@@ -31,7 +31,10 @@ var _puck_dropped_for_faceoff: bool = false
 
 func _ready() -> void:
 	manager = get_parent() as Manager
-	set_phase(Phase.PRE_GAME_SKATE)
+	if manager != null and manager.is_shootout_only():
+		manager.start_shootout()
+	else:
+		set_phase(Phase.PRE_GAME_SKATE)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -254,7 +257,10 @@ func set_phase(new_phase: Phase) -> void:
 			if rb:
 				rb.set_pregame_darkness(true)
 			if manager:
-				manager.show_banner("WARMUPS — Click or Press SPACE to Start!", Color(0.45, 0.88, 1.0), 8.0)
+				var mode_prefix: String = ""
+				if manager.match_mode != Globals.MatchMode.MODE_5V5:
+					mode_prefix = Globals.get_match_mode_name(manager.match_mode).to_upper() + " "
+				manager.show_banner("%sWARMUPS — Click or Press SPACE to Start!" % mode_prefix, Color(0.45, 0.88, 1.0), 8.0)
 			var circle: bool = true
 			for s in skaters:
 				if s is Skater and not s.is_out_of_play():
@@ -332,13 +338,20 @@ func set_phase(new_phase: Phase) -> void:
 					else:
 						faceoff_pos = Vector3(Globals.FACEOFF_ZONE_X, 0.0, Globals.FACEOFF_ZONE_Z)
 
-			# Hold puck slightly above the ice ready for the ref's physical drop!
+			# Hold puck(s) slightly above the ice ready for the ref's physical drop!
+			var live_pucks: Array[Puck] = []
 			for p in pucks:
 				if p is Puck:
-					p.home(faceoff_pos + Vector3(0.0, 0.95, 0.0))
-					p.visible = true
-					p.freeze = true
-					p.colidable = true
+					live_pucks.append(p as Puck)
+			for pi in range(live_pucks.size()):
+				var p: Puck = live_pucks[pi]
+				var z_off: float = 0.0
+				if live_pucks.size() > 1:
+					z_off = (float(pi) - float(live_pucks.size() - 1) * 0.5) * 0.90
+				p.home(faceoff_pos + Vector3(0.0, 0.95, z_off))
+				p.visible = true
+				p.freeze = true
+				p.colidable = true
 
 			for ref in get_tree().get_nodes_in_group("referees"):
 				ref.anim_state = "skate_to"
@@ -360,7 +373,7 @@ func set_phase(new_phase: Phase) -> void:
 					s.initial_position = faceoff_pos + Vector3(-1.55, 0.0, 0.0)
 				else:
 					var num_arc: int = maxi(1, home_skaters.size() - 1)
-					var ang: float = PI * 0.5 + PI * (float(i - 1) / float(maxi(1, num_arc - 1)))
+					var ang: float = PI if num_arc == 1 else (PI * 0.5 + PI * (float(i - 1) / float(num_arc - 1)))
 					s.initial_position = faceoff_pos + Vector3(cos(ang) * radius, 0.0, sin(ang) * radius)
 				if s.statbook:
 					s.health = s.statbook.max_health
@@ -372,7 +385,7 @@ func set_phase(new_phase: Phase) -> void:
 					s.initial_position = faceoff_pos + Vector3(1.55, 0.0, 0.0)
 				else:
 					var num_arc: int = maxi(1, away_skaters.size() - 1)
-					var ang: float = -PI * 0.5 + PI * (float(i - 1) / float(maxi(1, num_arc - 1)))
+					var ang: float = 0.0 if num_arc == 1 else (-PI * 0.5 + PI * (float(i - 1) / float(num_arc - 1)))
 					s.initial_position = faceoff_pos + Vector3(cos(ang) * radius, 0.0, sin(ang) * radius)
 				if s.statbook:
 					s.health = s.statbook.max_health

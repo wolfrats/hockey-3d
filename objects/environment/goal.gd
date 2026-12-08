@@ -290,6 +290,7 @@ func _on_goal_sensor_body_entered(body: Node3D) -> void:
 			)
 		puck.shot_on_goal_counted = true
 
+	Globals.manager.last_scoring_puck = puck
 	Globals.manager.goal_scored(
 		resolved_name,
 		puck.last_possessor,

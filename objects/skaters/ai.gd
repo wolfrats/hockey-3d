@@ -38,10 +38,11 @@ func is_delegated_chaser() -> bool:
 	var nodes := skater.get_tree().get_nodes_in_group("skaters")
 	var closest_teammate: Skater = null
 	var min_dist: float = INF
+	var allow_all: bool = Globals.manager != null and (Globals.manager.get_active_skater_limit() <= 4 or Globals.manager.puck_count > 1)
 	for node in nodes:
 		if node is Skater and node.home_team == skater.home_team and not node.is_out_of_play():
 			var idx: int = node.get_index()
-			if idx in [1, 2, 3] or (Globals.manager != null and Globals.manager.is_overtime_3v3()):
+			if allow_all or idx in [1, 2, 3]:
 				var d: float = node.global_position.distance_squared_to(puck.global_position)
 				if d < min_dist:
 					min_dist = d
@@ -85,6 +86,8 @@ func get_preferred_spot(attack: bool, index: int, attack_x: float, defend_x: flo
 		2:
 			return Vector3(base_x + dir * 9.5, 0.0, 5.2)
 		3:
+			if Globals.manager != null and Globals.manager.get_active_skater_limit() == 4:
+				return Vector3(base_x + dir * 13.5, 0.0, 0.0)
 			return Vector3(base_x + dir * 13.5, 0.0, -7.8)
 		4:
 			return Vector3(base_x + dir * 13.5, 0.0, 7.8)
@@ -163,7 +166,7 @@ func handle(delta: float, cur_skater: Skater) -> void:
 	var defend_x: float = Globals.HOME_GOAL_X if cur_skater.home_team else Globals.AWAY_GOAL_X
 	var attack_x: float = Globals.AWAY_GOAL_X if cur_skater.home_team else Globals.HOME_GOAL_X
 
-	puck = Globals.get_closest_node(cur_skater.global_position, "pucks") as Puck
+	puck = Globals.get_closest_active_puck(cur_skater.global_position)
 	var puck_pos: Vector3 = puck.global_position if puck != null else Vector3.ZERO
 
 	# Dedicated Shootout AI: skate in, manually guide the puck, and whip a 3D stick shot!
